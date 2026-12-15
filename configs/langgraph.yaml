@@ -1,0 +1,6 @@
+langgraph:
+  transport: streamable-http
+  host: 127.0.0.1
+  port: 8006
+  instrument: http://127.0.0.1:8000/mcp
+  maps: http://127.0.0.1:8005/mcp
