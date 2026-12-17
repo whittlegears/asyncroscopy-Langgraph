@@ -135,6 +135,7 @@ class Connected(Scope):
         self.pushed = False
         self.problem = ""
         self.microscope: Server | None = None
+        self.chosen = ""  # a server chosen with use_server: with roles it is the microscope, without, its tools are offered
         self.skipped: list[str] = []
         self.refresh()
 
@@ -184,8 +185,10 @@ class Connected(Scope):
     def other_microscope(self, server: Server) -> bool:
         """Whether a server is a microscope that is not in use. Its tools are not offered."""
         return (
-            server.instrument or bool(server.scope and server.scope.available())
-        ) and server is not self.microscope
+            (server.instrument or bool(server.scope and server.scope.available()))
+            and server is not self.microscope
+            and server.settings.name != self.chosen
+        )
 
     def adopt(self, listed: list[Any], pushed: bool = True) -> None:
         """Take the list of servers of an app, in place of the list it gave before. The config's own servers stay."""
@@ -248,7 +251,9 @@ class Connected(Scope):
 
     def _choose_microscope(self, servers: list[Server]) -> tuple[Server | None, str]:
         """The one server that is the microscope, or None and the reason."""
-        named = self.settings.microscope
+        chosen = self.servers.get(self.chosen)
+        has_roles = bool(chosen and chosen.scope and chosen.scope.available())
+        named = self.chosen if has_roles else self.settings.microscope
         able = [server for server in servers if server.scope and server.scope.available()]
         chosen = [server for server in able if not named or server.settings.name == named]
         if len(chosen) == 1:

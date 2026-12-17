@@ -64,7 +64,10 @@ OTHER_COMMANDS = {
     "acquire_spectrum",
     "acquire_camera_image",
     "acquire_diffraction_image",
+    "set_optical_mode",
 }
+STEM_ROLES = {"acquire.scan", "optics.fov", "beam.place", "acquire.spectrum", "acquire.diffraction"}
+TEM_ROLES = {"acquire.image", "optics.focus", "optics.magnification", "optics.beam_tilt", "optics.intensity"}
 COMMANDS = (
     SHARED_COMMANDS
     | OTHER_COMMANDS
@@ -169,14 +172,44 @@ class McpScope(Scope):
                 self.link.give_turn()
 
     def _do(self, role: str, args: Values) -> Values:
-        """Do one role."""
+        """Do one role, in the optical mode it belongs to."""
+        self._enter_for(role)
         return self.acts[role](**args)
 
     def _get(self, role: str) -> Values:
-        """Read one role. Raises ScopeError when the server cannot read it."""
+        """Read one role, in the optical mode it belongs to. Raises ScopeError when the server cannot read it."""
         if role not in self.reads:
             raise ScopeError(f"this server can set {role} but has no tool that reads it")
+        self._enter_for(role)
         return self.reads[role]()
+
+    def _enter_for(self, role: str) -> None:
+        """Change to STEM for a scan role and to TEM for a camera or TEM optics role, when set_optical_mode exists."""
+        if "set_optical_mode" not in self.commands:
+            return
+        if role in STEM_ROLES:
+            self.enter("stem")
+        elif role in TEM_ROLES:
+            self.enter("tem")
+
+    def mode(self) -> str:
+        """The optical mode, tem or stem, or nothing when the server has no tool to change it."""
+        if "set_optical_mode" not in self.commands:
+            return ""
+        return "stem" if str(self._parameters().get("optical_mode")).lower() == "stem" else "tem"
+
+    def _change_mode(self, mode: str) -> None:
+        """Switch to the optical mode tem or stem, and check that the microscope reports it."""
+        self.command("set_optical_mode", mode.upper(), acts=True)
+        if self.mode() != mode:
+            raise ScopeError(f"asked for {mode.upper()} mode, but the microscope reports {self.mode().upper()}")
+
+    def _light(self) -> Values:
+        """Nothing: the microscope keeps the spot size and intensity of each optical mode itself."""
+        return {}
+
+    def _set_light(self, light: Values) -> None:
+        """Nothing to set back: the microscope keeps each mode's own spot size and intensity."""
 
     @property
     def offered(self) -> dict[str, Any]:

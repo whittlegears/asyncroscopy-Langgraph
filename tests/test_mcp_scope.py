@@ -1098,3 +1098,34 @@ def test_the_particle_twin_allows_only_scans_and_field_changes():
         assert trial.executed and not trial.passed
     finally:
         scope.close()
+
+
+def test_tem_optics_go_to_tem_and_scans_to_stem_and_the_run_ends_where_it_began(reach):
+    server = asyncroscopy(space=False)
+    optics = {"optical_mode": "Stem"}
+    switches = []
+
+    @server.tool(name="Twin_set_optical_mode")
+    def set_optical_mode(mode: str) -> None:
+        switches.append(mode)
+        optics["optical_mode"] = mode.capitalize()
+
+    @server.tool(name="Twin_get_parameters")
+    def get_parameters() -> dict:
+        return dict(optics)
+
+    scope = reach(server)
+    scope.act("optics.focus", defocus_m=1e-7)
+    assert optics["optical_mode"] == "Tem"
+    scope.act("optics.fov", fov_m=2e-7)
+    assert optics["optical_mode"] == "Stem"
+    scope.act("optics.focus", defocus_m=0.0)
+    scope.finish()
+    assert (switches, optics["optical_mode"]) == (["TEM", "STEM", "TEM", "STEM"], "Stem")
+
+
+def test_without_a_mode_tool_nothing_is_switched(reach):
+    scope = reach(asyncroscopy(space=False))
+    scope.act("optics.focus", defocus_m=1e-7)
+    assert scope.mode() == ""
+
