@@ -60,6 +60,9 @@ SHARED_COMMANDS = {
     "set_eds_exposure_time",
     "get_eds_exposure_time",
 }
+# The camera's settings are on a CAMERA device of their own. set_imsize is on SCAN and on CAMERA, so the camera's
+# commands are kept under the name camera_<command>.
+CAMERA_COMMANDS = {"set_imsize", "set_exposure_time"}
 OTHER_COMMANDS = {
     "place_beam",
     "blank_beam",
@@ -71,6 +74,7 @@ OTHER_COMMANDS = {
 }
 COMMANDS = (
     SHARED_COMMANDS
+    | CAMERA_COMMANDS
     | OTHER_COMMANDS
     | {tool for one in SETTINGS.values() for tool in (one.set_tool, one.get_tool)}
 )
@@ -205,16 +209,42 @@ class McpScope(Scope):
         self.device = self._choose_device(found)
         commands = {}
         for command, tools in found.items():
-            if command in SHARED_COMMANDS and len(tools) == 1:
-                commands[command] = next(iter(tools.values()))
-            elif self.device in tools:
-                commands[command] = tools[self.device]
+            if command in SHARED_COMMANDS:
+                tool = self._on_device(tools, camera=False)
+            else:
+                tool = tools.get(self.device)
+            if tool:
+                commands[command] = tool
+        for command in CAMERA_COMMANDS:
+            tool = self._on_device(found.get(command, {}), camera=True)
+            if tool:
+                commands[f"camera_{command}"] = tool
         return commands
+
+    def _on_device(self, tools: dict[str, str], camera: bool) -> str | None:
+        """The tool of a shared command for the camera or for the rest: the only one, else the SCAN device's or the
+        microscope's. None when it cannot be told which."""
+        mine = {device: tool for device, tool in tools.items() if ("CAMERA" in device.upper()) == camera}
+        if len(mine) > 1:
+            mine = (
+                {
+                    device: tool
+                    for device, tool in mine.items()
+                    if "SCAN" in device.upper() or device == self.device
+                }
+                if not camera
+                else mine
+            )
+        if len(mine) > 1 and self.device in mine:
+            return mine[self.device]
+        return next(iter(mine.values())) if len(mine) == 1 else None
 
     def _choose_device(self, found: dict[str, dict[str, str]]) -> str | None:
         """The device that is the microscope: the one asked for, or the only one with a command that acts."""
         acting = [
-            command for command in found if command not in SHARED_COMMANDS and not command.startswith("get_")
+            command
+            for command in found
+            if command not in SHARED_COMMANDS | CAMERA_COMMANDS and not command.startswith("get_")
         ]
         devices = sorted({device for command in acting for device in found[command]})
         if self.device is None and len(devices) > 1:
@@ -255,40 +285,52 @@ class McpScope(Scope):
 
     def _map_beam(self) -> None:
         reported = self._parameters()
+        # asyncroscopy's AutoScript microscope reports beam_blanker, its twins beam_blanked
+        blanker = "beam_blanker" if "beam_blanker" in reported else "beam_blanked"
         if self._offer("beam.place", ["place_beam"], self._place_beam) and "beam_position" in reported:
             self.reads["beam.place"] = lambda: dict(
                 zip(("x", "y"), self.command("get_parameters")["beam_position"])
             )
         if (
             self._offer("beam.blank", ["blank_beam", "unblank_beam"], self._blank_beam)
-            and "beam_blanked" in reported
+            and blanker in reported
         ):
-            self.reads["beam.blank"] = lambda: {
-                "blanked": bool(self.command("get_parameters")["beam_blanked"])
-            }
+            self.reads["beam.blank"] = lambda: {"blanked": bool(self.command("get_parameters")[blanker])}
 
     def _map_acquisitions(self) -> None:
-        """Offer the scan and the spectrum. The camera roles stay missing, because no tool sets the camera's size and exposure."""
-        for role, command in (
-            ("acquire.image", "acquire_camera_image"),
-            ("acquire.diffraction", "acquire_diffraction_image"),
-        ):
-            self.missing[role] = (
-                "the server has no tool that sets the camera's size and exposure"
-                if command in self.commands
-                else f"the server has no {command}"
+        """Offer the scan, the spectrum and the camera image. Diffraction stays missing: no tool sets its camera length."""
+        self.missing["acquire.diffraction"] = (
+            "the server has no tool that sets the camera's size and exposure"
+            if "acquire_diffraction_image" in self.commands
+            else "the server has no acquire_diffraction_image"
+        )
+        camera = self._parameters().get("camera")
+        if self._offer(
+            "acquire.image",
+            ["acquire_camera_image", "camera_set_imsize", "camera_set_exposure_time"],
+            self._photograph,
+        ) and not isinstance(camera, dict):
+            del self.acts["acquire.image"]
+            self.missing["acquire.image"] = (
+                "get_parameters does not report the camera's size and exposure, so a setting that did not take "
+                "could not be seen"
             )
         if not self.data:
             for role in ("acquire.scan", "acquire.spectrum", "acquire.image"):
+                self.acts.pop(role, None)
                 self.missing[role] = (
                     "the server gives a preview picture and no address to read the counts from"
                 )
             return
-        scan_commands = ["acquire_scanned_image", "set_dwell_time", "get_dwell_time", "set_fov", "get_fov"]
+        scan_commands = ["acquire_scanned_image", "set_dwell_time", "set_fov", "get_fov"]
+        if "get_dwell_time" not in self.commands and not self._scan_reports("dwell_time"):
+            scan_commands.append("get_dwell_time")
         if (
             "set_imsize" in self.commands or "imsize" not in self._parameters()
         ):  # else the size is fixed, and reported
-            scan_commands += ["set_imsize", "get_imsize"]
+            scan_commands.append("set_imsize")
+            if not self._scan_reports("imsize"):
+                scan_commands.append("get_imsize")
         self._offer("acquire.scan", scan_commands, self._scan, uses=["imsize", "dwell_time", "optics.fov"])
         self._offer(
             "acquire.spectrum",
@@ -371,10 +413,17 @@ class McpScope(Scope):
         ]
         self.command(command, scaled if len(SETTINGS[name].values) > 1 else scaled[0], acts=True)
 
+    def _scan_reports(self, name: str) -> bool:
+        """Whether get_parameters reports a scan setting under scan, as asyncroscopy does when SCAN has no getter."""
+        return name in (self._parameters().get("scan") or {})
+
     def _read_setting(self, name: str) -> Values:
         setting = SETTINGS[name]
         if setting.get_tool == "get_parameters":
             return {value: self._reported(value) for value in setting.values}
+        if setting.get_tool not in self.commands and self._scan_reports(name):
+            (value,) = setting.values
+            return {value: float(self._parameters()["scan"][name])}
         got = self.command(setting.get_tool)
         if got is None:
             raise ScopeError(
@@ -469,6 +518,30 @@ class McpScope(Scope):
             raise ScopeError(
                 f"this server scans {fixed} x {fixed} pixels and has no tool to change that; ask for size {fixed}"
             )
+
+    def _photograph(self, size: int, exposure_s: float) -> Values:
+        self.command("camera_set_imsize", int(size), acts=True)
+        self.command("camera_set_exposure_time", float(exposure_s), acts=True)
+        told = self._parameters().get("camera") or {}
+        if told.get("imsize") != size or not math.isclose(
+            float(told.get("exposure_time", math.nan)), exposure_s, rel_tol=1e-3
+        ):
+            raise ScopeError(
+                f"asked the camera for {size} px and {exposure_s:g} s, but it reports {told.get('imsize')} px and "
+                f"{told.get('exposure_time')} s; nothing was acquired"
+            )
+        key = self.command("acquire_camera_image", acts=True, seconds=2 * exposure_s + 5)
+        image, facts = self.data.read(key)
+        if image.shape != (size, size):
+            raise ScopeError(
+                f"asked for {size} x {size} pixels, but {key} has {' x '.join(map(str, image.shape))}"
+            )
+        if "pixel_size_m" not in facts:
+            raise ScopeError(
+                f"the camera image was saved as {key}, but it does not say its pixel_size_m; without it no "
+                "distance in the image can be measured"
+            )
+        return {"image": image, "pixel_m": self._fact(key, facts, "pixel_size_m"), "key": key}
 
     def _spectrum(self, exposure_s: float, detector: str | None) -> Values:
         detector = (detector or "eds").lower()

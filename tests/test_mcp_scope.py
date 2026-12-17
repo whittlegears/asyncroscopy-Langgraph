@@ -780,3 +780,156 @@ def test_a_scan_of_fixed_size_is_offered_at_that_size_only(reach, monkeypatch):
     got = scope.act("acquire.scan", size=64, fov_m=1.28e-7)
     assert np.array_equal(got["image"], counts) and got["pixel_m"] == pytest.approx(2e-9)
     assert "region" not in server.state["did"]
+
+
+def asyncroscopy_197():
+    """The tools of asyncroscopy as pycroscopy/asyncroscopy#197 serves the Spectra 300: one microscope device, and SCAN,
+    CAMERA and EDS devices beside it. get_parameters is JSON text; SCAN and CAMERA report their settings only there."""
+    server = FastMCP("asyncroscopy")
+    state = {
+        "defocus": 0.0,
+        "stage": [0.0, 0.0, 0.0, 0.0, 0.0],
+        "fov": 2e-7,
+        "tilt": [0.0, 0.0],
+        "intensity": 0.4,
+        "magnification": 20000.0,
+        "blanked": True,
+        "scan": {"imsize": 512, "dwell_time": 1e-6},
+        "camera": {"imsize": 1024, "exposure_time": 0.5},
+        "stuck": False,
+        "did": [],
+    }
+
+    def offer(device, command, work, doc=""):
+        server.tool(work, name=f"{device}_{command}", description=doc or command)
+
+    def put(*path):
+        def work(value: float):
+            if state["stuck"]:
+                return
+            place = state
+            for key in path[:-1]:
+                place = place[key]
+            place[path[-1]] = value
+
+        return work
+
+    def acquire(kind):
+        def work() -> str:
+            state["did"].append(kind)
+            return f"{kind}_1.h5"
+
+        return work
+
+    def parameters() -> str:
+        return json.dumps(
+            {
+                "optical_mode": "Tem",
+                "beam_blanker": state["blanked"],
+                "intensity": state["intensity"],
+                "magnification": state["magnification"],
+                "scan": state["scan"],
+                "camera": state["camera"],
+            }
+        )
+
+    microscope = "AutoScriptMicroscope"
+    offer(microscope, "set_defocus", put("defocus"), "Defocus in meters.")
+    offer(microscope, "get_defocus", lambda: state["defocus"], "Defocus in meters.")
+    offer(microscope, "set_fov", put("fov"), "Field of view in meters.")
+    offer(microscope, "get_fov", lambda: state["fov"], "Field of view in meters.")
+    offer(microscope, "set_beam_tilt", put("tilt"), "Beam tilt [x, y] in radians.")
+    offer(microscope, "get_beam_tilt", lambda: state["tilt"], "Beam tilt [x, y] in radians.")
+    offer(microscope, "set_intensity", put("intensity"), "Illumination (C2) intensity, from 0 to 1")
+    offer(microscope, "set_magnification", put("magnification"), "Nominal magnification")
+    offer(microscope, "move_stage", put("stage"), "Stage [x, y, z, alpha, beta]: meters and degrees.")
+    offer(
+        microscope, "get_stage", lambda: state["stage"], "Stage [x, y, z, alpha, beta]: meters and degrees."
+    )
+    offer(microscope, "blank_beam", lambda: state.update(blanked=True))
+    offer(microscope, "unblank_beam", lambda: state.update(blanked=False))
+    offer(microscope, "get_parameters", parameters)
+    offer(microscope, "acquire_camera_image", acquire("camera"))
+    server.tool(
+        lambda detector_list: acquire("scan")(),
+        name=f"{microscope}_acquire_scanned_image",
+        description="scan",
+    )
+    offer("SCAN", "set_imsize", put("scan", "imsize"), "Image width in pixels; must be positive.")
+    offer("SCAN", "set_dwell_time", put("scan", "dwell_time"), "Dwell time per pixel in seconds.")
+    offer("SCAN", "get_dwell_time", lambda: state["scan"]["dwell_time"], "Dwell time per pixel in seconds.")
+    offer("CAMERA", "set_imsize", put("camera", "imsize"), "Image width in pixels; must be positive.")
+    offer(
+        "CAMERA",
+        "set_exposure_time",
+        put("camera", "exposure_time"),
+        "Exposure time in seconds (1e-7 to 10).",
+    )
+    offer("DATA", "get_config", lambda: {"uri": "http://127.0.0.1:1"})
+    server.state = state
+    return server
+
+
+def test_the_spectra_tools_of_197_give_the_tem_and_stem_roles(reach):
+    scope = reach(asyncroscopy_197())
+    assert {
+        "acquire.image",
+        "acquire.scan",
+        "beam.blank",
+        "optics.focus",
+        "optics.beam_tilt",
+        "optics.intensity",
+        "optics.magnification",
+        "stage.move",
+    } <= scope.available()
+    assert scope.read("beam.blank") == {"blanked": True}  # reported as beam_blanker
+    assert "aperture.c2" in scope.missing and "acquire.diffraction" in scope.missing
+
+
+def test_a_camera_image_sets_the_camera_not_the_scan(reach):
+    server = asyncroscopy_197()
+    got = reach(server).act("acquire.image", size=64, exposure_s=0.1)
+    assert np.array_equal(got["image"], counts) and (got["pixel_m"], got["key"]) == (2e-9, "camera_1.h5")
+    assert server.state["camera"] == {"imsize": 64, "exposure_time": 0.1}
+    assert server.state["scan"]["imsize"] == 512
+
+
+def test_a_scan_sets_the_scan_not_the_camera_and_reads_its_size_from_the_parameters(reach):
+    server = asyncroscopy_197()
+    reach(server).act("acquire.scan", size=64, dwell_s=2e-6)
+    assert server.state["scan"] == {"imsize": 64, "dwell_time": 2e-6}
+    assert server.state["camera"]["imsize"] == 1024
+
+
+def test_a_camera_setting_that_does_not_take_stops_the_image(reach):
+    server = asyncroscopy_197()
+    scope = reach(server)
+    server.state["stuck"] = True
+    with pytest.raises(ScopeError, match="asked the camera for 64 px and 0.1 s, but it reports 1024 px"):
+        scope.act("acquire.image", size=64, exposure_s=0.1)
+    assert "camera" not in server.state["did"]
+
+
+def test_a_camera_image_without_its_pixel_size_is_refused(reach, monkeypatch):
+    def fetch(data, path, kind):
+        if path.startswith("array/full"):
+            return counts.tobytes()
+        return json.dumps(
+            {
+                "data": {
+                    "attributes": {
+                        "structure_family": "array",
+                        "metadata": {},
+                        "structure": {
+                            "shape": [64, 64],
+                            "data_type": {"endianness": "little", "kind": "u", "itemsize": 2},
+                        },
+                    }
+                }
+            }
+        ).encode()
+
+    scope = reach(asyncroscopy_197())
+    monkeypatch.setattr(TiledData, "fetch", fetch)
+    with pytest.raises(ScopeError, match="does not say its pixel_size_m"):
+        scope.act("acquire.image", size=64, exposure_s=0.1)
