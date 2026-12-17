@@ -13,10 +13,12 @@ from workflow_server.steps import steps
 names = [
     "calibrate_stage",
     "find_particles",
+    "find_particles_single_scan",
     "focus_sweep",
     "map_region",
     "particle_spectra",
     "raster_count",
+    "raster_count_tiled",
     "spectrum_at_best_region",
     "spectrum_at_point",
     "spectrum_on_feature",
@@ -176,7 +178,7 @@ def test_a_count_over_several_tiles_counts_each_particle_once(shipped):
     spots = scattered(400, 2.2e-6)
     scope = WanderingScope(spots, scales=(1.0,))
     scope.angle = 0.0
-    record = shipped.workflow("raster_count").run(
+    record = shipped.workflow("raster_count_tiled").run(
         scope,
         {
             "x_m": 0.0,
@@ -196,7 +198,7 @@ def test_a_count_over_several_tiles_counts_each_particle_once(shipped):
 
 def test_a_pixel_that_is_too_large_is_refused_before_anything_moves(shipped):
     scope = WanderingScope(scattered(5, 1e-6))
-    record = shipped.workflow("find_particles").run(
+    record = shipped.workflow("find_particles_single_scan").run(
         scope, {"smallest_m": 1e-9, "largest_m": 5e-9, "size": 512}
     )
     assert record["status"] == "failed" and "one pixel would be too large" in record["error"]
@@ -343,3 +345,26 @@ def test_the_folders_sort_the_workflows_and_limit_nothing(shipped):
     )
     assert shipped.workflow("both").problems() == []
     shipped.delete("both")
+
+
+def test_view_offset_finds_where_a_scan_lies_against_the_camera_image():
+    """At 10 kx the fake camera image is 2 um wide, a third of the scan. (Its rows run up, so y is not checked.)"""
+    import fake_autoscript
+
+    microscope = fake_autoscript.FakeMicroscope(5)
+    microscope.optics.magnification.value = microscope.optics.magnification.available_values[2]
+    microscope.optics.deflectors.image_shift = fake_autoscript.Point(2e-7, 0.0)
+    camera = microscope.camera(fake_autoscript.CameraType.BM_CETA, 1024, 0.8)
+    microscope.optics.scan_field_of_view = 6e-6
+    scan = microscope.scan(fake_autoscript.DetectorType.HAADF, 2048, 2e-6)
+    found = steps["view_offset"].run(
+        {
+            "camera": camera.data,
+            "camera_pixel_m": camera.metadata.binary_result.pixel_size.x,
+            "scan": scan.data,
+            "scan_pixel_m": scan.metadata.binary_result.pixel_size.x,
+            "trust": 10.0,
+        }
+    )
+    assert found["x_m"] == pytest.approx(-2e-7, abs=1e-8) and abs(found["y_m"]) < 1e-8
+    assert abs(found["angle_deg"]) < 0.5 and found["quality"] > 10

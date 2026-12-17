@@ -509,7 +509,9 @@ def disc_edge(image: np.ndarray, pixel: float) -> Outputs:
         "smoothing_px": number("px", "blur before the disc is found", default=4.0, min=0.5, max=50),
     },
     {
-        "area": number("", "lit part of the image, 0 to 1; 1 when the image is dark, so it never looks smallest"),
+        "area": number(
+            "", "lit part of the image, 0 to 1; 1 when the image is dark, so it never looks smallest"
+        ),
         "x": number("", "centre right of the middle, as a part of the image width"),
         "y": number("", "centre above the middle, as a part of the image height"),
         "lit": {"type": "boolean", "unit": "", "doc": "false when the image is dark"},
@@ -1192,3 +1194,81 @@ def line_counts(
         "table": table,
         "total": float(a.sum()),
     }
+
+
+def view_features(a: np.ndarray, camera: bool) -> np.ndarray:
+    """The detail two kinds of image share: edges in a TEM camera image, bright mass in a STEM scan."""
+    high = a - ndimage.gaussian_filter(a, 5 if camera else 12)
+    return ndimage.gaussian_filter(np.abs(high), 1.5) if camera else np.maximum(high, 0)
+
+
+def view_search(
+    source: np.ndarray, target: np.ndarray, source_m: float, target_m: float, n: int, angles: Any
+) -> tuple[float, float, list[float]]:
+    pitch = max(source_m * len(source), target_m * len(target) / 2) / n
+
+    def sample(a: np.ndarray, pixel: float, size: int) -> np.ndarray:
+        scale = pitch / pixel
+        v = ndimage.gaussian_filter(a, 0.4 * scale)
+        v = ndimage.affine_transform(
+            v, np.eye(2) * scale, (len(v) - 1 - (size - 1) * scale) / 2, output_shape=(size, size), order=1
+        )
+        v = np.clip((v - np.median(v)) / max(v.std(), 1e-12), -2, 3)
+        return v - v.mean()
+
+    x, y = sample(source, source_m, n), sample(target, target_m, 2 * n)
+    spectrum = np.fft.rfft2(y)
+    best: tuple[float, float, list[float]] | None = None
+    for angle in angles:
+        u = ndimage.rotate(x, angle, reshape=False, order=1)
+        cross = spectrum * np.fft.rfft2(u, s=y.shape).conj()
+        cross /= np.sqrt(np.maximum(np.abs(cross), 1e-12))
+        c = np.fft.irfft2(cross, s=y.shape)
+        row, col = np.unravel_index(c.argmax(), c.shape)
+        quality = float((c.max() - c.mean()) / max(c.std(), 1e-12))
+        if best is None or quality > best[0]:
+            best = quality, float(angle), [(n / 2 - col) * pitch, (row - n / 2) * pitch]
+    assert best is not None
+    return best
+
+
+@step(
+    "view_offset",
+    "Where a STEM scan lies against a TEM camera image of the same place, which may be turned and of another size. "
+    "TEM and STEM images of one place are seldom centred alike, so use it to put what a scan finds in the frame of "
+    "the camera image.",
+    {
+        "camera": image("TEM camera image"),
+        "camera_pixel_m": number("m", "pixel size of the camera image", min=1e-13),
+        "scan": image("STEM scan that covers the camera image"),
+        "scan_pixel_m": number("m", "pixel size of the scan", min=1e-13),
+        "trust": number("", "the least quality to accept; below it the step fails", default=10.0, min=0),
+    },
+    {
+        "x_m": number("m", "centre of the scan to the right of the centre of the camera image"),
+        "y_m": number("m", "centre of the scan above the centre of the camera image"),
+        "angle_deg": number("deg", "turn of the camera image against the scan"),
+        "quality": number("", "height of the match above the noise"),
+    },
+)
+def view_offset(
+    camera: np.ndarray, camera_pixel_m: float, scan: np.ndarray, scan_pixel_m: float, trust: float
+) -> Outputs:
+    a, b = pixels(camera), pixels(scan)
+    if any(v.ndim != 2 or v.shape[0] != v.shape[1] for v in (a, b)):
+        raise ValueError("both images must be square")
+    source, target = view_features(a, True), view_features(b, False)
+    _, angle, _ = view_search(source, target, camera_pixel_m, scan_pixel_m, 128, range(-180, 180, 3))
+    _, angle, _ = view_search(
+        source, target, camera_pixel_m, scan_pixel_m, 256, angle + np.arange(-2, 2.01, 0.5)
+    )
+    quality, angle, shift = view_search(
+        source, target, camera_pixel_m, scan_pixel_m, 512, angle + np.arange(-0.5, 0.51, 0.25)
+    )
+    if not math.isfinite(quality) or quality < trust:
+        raise ValueError(
+            f"the images do not match well (quality {quality:.1f}); check the lighting and the overlap"
+        )
+    if max(map(abs, shift)) >= scan_pixel_m * len(b) / 2:
+        raise ValueError("the camera image lies outside the scan; take a larger scan")
+    return {"x_m": float(shift[0]), "y_m": float(shift[1]), "angle_deg": angle, "quality": quality}

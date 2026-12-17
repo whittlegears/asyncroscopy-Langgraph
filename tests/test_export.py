@@ -121,7 +121,9 @@ fake_autoscript.install(pytest.MonkeyPatch())
 spec = importlib.util.spec_from_file_location('skill', {str(skills / "stem" / "find_particles.py")!r})
 skill = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(skill)
-out = skill.run(fake_autoscript.FakeMicroscope(5), size_nm=[20, 60], aspect=[1.0, 1.6])
+microscope = fake_autoscript.FakeMicroscope(5)
+microscope.optics.magnification.value = microscope.optics.magnification.available_values[2]  # a 2 um camera image
+out = skill.run(microscope, size_nm=[20, 60], aspect=[1.0, 1.6])
 assert len(out['positions_nm']) > 3, out
 assert not [name for name in sys.modules if name.split('.')[0] in ('workflow_server', 'langgraph')]
 print('ok', len(out['positions_nm']))

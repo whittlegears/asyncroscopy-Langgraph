@@ -28,7 +28,7 @@ markers = ["twin: needs a running EDMORE TEM twin", "asyncroscopy: needs a runni
 
 [tool.ruff]
 line-length = 110
-extend-exclude = ["skills", "*.ipynb"]
+extend-exclude = ["skills", "submission/factory_*", "*.ipynb"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "W"]

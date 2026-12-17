@@ -1,197 +1,32 @@
 {
  "name": "find_particles",
- "description": "Find all particles of a given size and shape in a square around the present position with one STEM scan, and give their stage positions. Use it on powders and nanoparticles on a film.",
- "inputs": {
-  "smallest_m": {
-   "type": "number",
-   "unit": "m",
-   "doc": "smallest diameter; the diameter of a sphere of the same volume",
-   "min": 1e-10,
-   "max": 0.0001
-  },
-  "largest_m": {
-   "type": "number",
-   "unit": "m",
-   "doc": "largest diameter; the diameter of a sphere of the same volume",
-   "min": 1e-10,
-   "max": 0.0001
-  },
-  "aspect_low": {
-   "type": "number",
-   "unit": "",
-   "doc": "smallest length over width",
-   "default": 1.0,
-   "min": 1,
-   "max": 1000
-  },
-  "aspect_high": {
-   "type": "number",
-   "unit": "",
-   "doc": "largest length over width",
-   "default": 1000.0,
-   "min": 1,
-   "max": 1000
-  },
-  "half_m": {
-   "type": "number",
-   "unit": "m",
-   "doc": "half the width of the square to search",
-   "default": 3e-06,
-   "min": 1e-09,
-   "max": 0.0005
-  },
-  "size": {
-   "type": "integer",
-   "unit": "px",
-   "doc": "scan width and height",
-   "default": 2048,
-   "min": 256,
-   "max": 4096
-  },
-  "dwell_s": {
-   "type": "number",
-   "unit": "s",
-   "doc": "time per scan point",
-   "default": 2e-06,
-   "min": 5e-08,
-   "max": 0.001
-  },
-  "detector": {
-   "type": "string",
-   "unit": "",
-   "doc": "scan detector, empty for the usual one",
-   "default": ""
-  },
-  "strength": {
-   "type": "number",
-   "unit": "",
-   "doc": "how many noise levels a particle must stand out",
-   "default": 5.0,
-   "min": 1,
-   "max": 50
-  },
-  "turn": {
-   "type": "list",
-   "unit": "",
-   "doc": "2 by 2; picture offset times this is the offset along the stage axes. Take it from calibrate_stage. The default is a scan that is parallel to the stage axes",
-   "default": [
-    [
-     1.0,
-     0.0
-    ],
-    [
-     0.0,
-     1.0
-    ]
-   ]
-  }
- },
- "nodes": {
-  "pixels": {
-   "step": "calculate",
-   "with": {
-    "value": "{(2 * inputs.half_m + 3 * inputs.largest_m) / inputs.size}"
-   }
-  },
-  "fine": {
-   "step": "check",
-   "with": {
-    "ok": "{pixels.value <= inputs.smallest_m / 2.5}",
-    "message": "one pixel would be too large for the smallest particles; use a larger size or a smaller half_m"
-   }
-  },
-  "lit": {
-   "act": "beam.blank",
-   "with": {
-    "blanked": false
-   }
-  },
-  "here": {
-   "read": "stage.move"
-  },
-  "scan": {
-   "act": "acquire.scan",
-   "with": {
-    "size": "{inputs.size}",
-    "dwell_s": "{inputs.dwell_s}",
-    "fov_m": "{2 * inputs.half_m + 3 * inputs.largest_m}",
-    "detector": "{inputs.detector}"
-   }
-  },
-  "measure": {
-   "step": "size_particles",
-   "with": {
-    "image": "{scan.image}",
-    "pixel_m": "{scan.pixel_m}",
-    "smallest_m": "{inputs.smallest_m}",
-    "largest_m": "{inputs.largest_m}",
-    "strength": "{inputs.strength}",
-    "least_aspect": "{max(1, inputs.aspect_low)}"
-   }
-  },
-  "place": {
-   "step": "to_stage",
-   "with": {
-    "tiles": [
-     "{measure.everything}"
-    ],
-    "centres": [
-     [
-      "{here.x_m}",
-      "{here.y_m}"
-     ]
-    ],
-    "matrix": "{inputs.turn}"
-   }
-  },
-  "pick": {
-   "step": "keep",
-   "with": {
-    "found": "{place.found}",
-    "ranges": {
-     "size_m": [
-      "{inputs.smallest_m}",
-      "{inputs.largest_m}"
-     ],
-     "aspect": [
-      "{inputs.aspect_low if inputs.aspect_low <= 1.6 else max(1.6, 0.55 * inputs.aspect_low)}",
-      "{inputs.aspect_high}"
-     ],
-     "stage_x_m": [
-      "{here.x_m - inputs.half_m}",
-      "{here.x_m + inputs.half_m}"
-     ],
-     "stage_y_m": [
-      "{here.y_m - inputs.half_m}",
-      "{here.y_m + inputs.half_m}"
-     ]
-    }
-   }
-  }
- },
  "edges": [
   [
    "start",
-   "pixels"
+   "blank"
   ],
   [
-   "pixels",
-   "fine"
-  ],
-  [
-   "fine",
-   "lit"
-  ],
-  [
-   "lit",
+   "blank",
    "here"
   ],
   [
    "here",
+   "intensity"
+  ],
+  [
+   "intensity",
+   "cam"
+  ],
+  [
+   "cam",
    "scan"
   ],
   [
    "scan",
+   "reg"
+  ],
+  [
+   "reg",
    "measure"
   ],
   [
@@ -207,16 +42,94 @@
    "end"
   ]
  ],
- "outputs": {
-  "found": "{pick.found}",
-  "count": "{pick.count}",
-  "seen": "{measure.count}",
-  "key": "{scan.key}",
-  "pixel_m": "{scan.pixel_m}"
- },
  "restore": [
+  "optics.intensity",
   "optics.fov",
   "beam.blank"
  ],
- "max_seconds": 600
+ "nodes": {
+  "scan": {
+   "act": "acquire.scan",
+   "with": {
+    "dwell_s": 2e-06,
+    "size": 2048,
+    "fov_m": "{6e-6 + 3 * inputs.largest_m}"
+   }
+  },
+  "blank": {
+   "with": {
+    "blanked": false
+   },
+   "act": "beam.blank"
+  },
+  "pick": {
+   "with": {
+    "found": "{place.found}",
+    "ranges": "{ {'aspect': [inputs.aspect_low if inputs.aspect_low <= 1.6 else max(1.6, 0.55 * inputs.aspect_low), inputs.aspect_high], 'stage_x_m': [here.x_m - 3e-6, here.x_m + 3e-6], 'stage_y_m': [here.y_m - 3e-6, here.y_m + 3e-6]} }"
+   },
+   "step": "keep"
+  },
+  "cam": {
+   "with": {
+    "size": 1024,
+    "exposure_s": 0.8
+   },
+   "act": "acquire.image"
+  },
+  "intensity": {
+   "act": "optics.intensity",
+   "with": {
+    "intensity": 0.6
+   }
+  },
+  "place": {
+   "with": {
+    "tiles": "{ [measure.found] }",
+    "centres": "{ [[here.x_m + reg.x_m, here.y_m + reg.y_m]] }"
+   },
+   "step": "to_stage"
+  },
+  "here": {
+   "read": "stage.move"
+  },
+  "measure": {
+   "step": "size_particles",
+   "with": {
+    "smallest_m": "{inputs.smallest_m}",
+    "largest_m": "{inputs.largest_m}",
+    "image": "{scan.image}",
+    "pixel_m": "{scan.pixel_m}",
+    "least_aspect": "{max(1, inputs.aspect_low)}"
+   }
+  },
+  "reg": {
+   "with": {
+    "scan": "{scan.image}",
+    "camera": "{cam.image}",
+    "trust": 5,
+    "scan_pixel_m": "{scan.pixel_m}",
+    "camera_pixel_m": "{cam.pixel_m}"
+   },
+   "step": "view_offset"
+  }
+ },
+ "inputs": {
+  "smallest_m": {
+   "type": "number"
+  },
+  "aspect_high": {
+   "type": "number"
+  },
+  "largest_m": {
+   "type": "number"
+  },
+  "aspect_low": {
+   "type": "number"
+  }
+ },
+ "outputs": {
+  "count": "{pick.count}",
+  "found": "{pick.found}"
+ },
+ "description": "Finds particles within 3 micrometres of the present stage position whose equivalent diameter and aspect ratio lie in given ranges."
 }

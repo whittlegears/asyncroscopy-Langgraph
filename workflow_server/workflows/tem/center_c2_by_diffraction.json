@@ -61,7 +61,7 @@
  },
  "nodes": {
   "height": {
-   "workflow": "eucentric_height",
+   "workflow": "eucentric_height_two_stage",
    "with": {}
   },
   "axis": {

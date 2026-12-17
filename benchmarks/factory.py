@@ -28,7 +28,7 @@ from write_workflows_with_model import author as make_author  # noqa: E402
 
 from workflow_server.challenge import Task  # noqa: E402
 from workflow_server.export import assemble  # noqa: E402
-from workflow_server.library import Drafts, Library, Verdict  # noqa: E402
+from workflow_server.library import Drafts, Library, Verdict, shipped_specs  # noqa: E402
 from workflow_server.proving import miss  # noqa: E402
 from workflow_server.roles import TextEnum  # noqa: E402
 from workflow_server.save_training_data import TrainingLog  # noqa: E402
@@ -338,7 +338,12 @@ def server_from_scratch(options: Namespace) -> Any:
         for one in drafts.library.proven(task):
             take_out(one["name"])
         take_out(task)
-    settings = from_raw({"microscope": "twin", "servers": {"twin": {"autoscript": f"127.0.0.1:{options.port}"}}})
+    if options.only_roles_and_steps:  # every workflow written by a person; the factory's own stay
+        for name in shipped_specs():
+            take_out(name)
+    settings = from_raw(
+        {"microscope": "twin", "servers": {"twin": {"autoscript": f"127.0.0.1:{options.port}"}}}
+    )
     return make_server(drafts, settings)
 
 
@@ -378,6 +383,11 @@ def main() -> None:
         "--from-scratch",
         action="store_true",
         help="run the library server here and hide the proven workflows for the tasks; --server is then not used",
+    )
+    parser.add_argument(
+        "--only-roles-and-steps",
+        action="store_true",
+        help="with --from-scratch, also hide every workflow in the repository, so the model wires roles and steps",
     )
     options = parser.parse_args()
     if options.from_scratch:
