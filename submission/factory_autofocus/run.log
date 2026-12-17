@@ -1,0 +1,620 @@
+hidden from the model: tem_autofocus
+hidden from the model: raster_count
+hidden from the model: map_region
+hidden from the model: calibrate_stage
+hidden from the model: center_c2_aperture
+hidden from the model: light_field
+hidden from the model: measure_defocus
+[1] <thought>The user wants to create a workflow named `factory_tem_autofocus_v1` to bring the objective lens to focus.
+The workflow should follow a specific set of steps involving beam intensity, magnification, focus reading, beam tilting, image acquisition, image shift measurement, and a focus calculation step.
+It needs to iterate this process up to 3 times.
+It must restore magnification, intensity, and beam tilt.
+The success criterion is that the final `fit.defocus_m` is within 50 nm of zero.
+
+Plan:
+1.  `find_nodes` to locate the required roles and steps: `optics.intensity`, `optics.magnification`, `optics.focus`, `optics.beam_tilt`, `acquire.image`, `image_shift`, `tilt_focus`.
+2.  `view_workflow` or `find_nodes` (with `kind='step'`) to get the exact input/output names for these nodes.
+3.  `draft_workflow` to create `factory_tem_autofocus_v1` with the specified logic.
+4.  `run_workflow` to execute it.
+5.  `workflow_status` to check the result.
+6.  Verify if the final `fit.defocus_m` is within 50 nm of zero.
+
+Let's start by finding the nodes.</thought>
+Client connecting to [127.0.0.1:7524]...
+Client connected to [127.0.0.1:7524]
+[1] find_nodes {"query": "optics.intensity optics.magnification optics.focus optics.beam_tilt acquire.image image_shift tilt_focus"}
+    -> {"ok":true,"best":["role optics.intensity","role optics.magnification","role optics.focus","role optics.beam_tilt","role acquire.image","step image_shift","step tilt_focus"],"search":"by name","workflows":[],"roles":[{"role":"optics.intensity","does":"C2 condenser lens setting. It spreads or converg
+[2] the model refused: the model gemma-4-31b-it refused: 503 [{
+  "error": {
+    "code": 503,
+    "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "status": "UNAVAILABLE"
+  }
+}
+]
+[3] <thought>The user is reminding me that my previous tool call was not valid JSON (although in the provided history it looks like it was, but I should follow the instruction to be cautious and break it down).
+Wait, the previous turn shows a `find_nodes` call and a response. I haven't actually called `draft_workflow` yet.
+The user's prompt "Your last tool call was not valid JSON..." seems to be a system-level or user-level correction, but looking at the history, I only did `find_nodes`.
+Actually, looking at the prompt, it seems the user is anticipating a large `draft_workflow` call and wants me to split it.
+
+Let's re-read the requirements for `factory_tem_autofocus_v1`:
+1.  `optics.intensity` (act) -> intensity 0.7
+2.  `optics.magnification` (act) -> magnification 46000
+3.  `optics.focus` (read) -> node `f0`
+4.  `optics.beam_tilt` (read) -> node `t0`
+5.  `optics.focus` (act) -> `f0.defocus_m - 8e-6`
+6.  `optics.focus` (read) -> node `low_dial`
+7.  `optics.beam_tilt` (act) -> `x_rad: t0.x_rad - 0.006, y_rad: t0.y_rad`
+8.  `acquire.image` (act) -> size 512, exposure_s 0.2 (node `a`)
+9.  `optics.beam_tilt` (act) -> `x_rad: t0.x_rad + 0.006, y_rad: t0.y_rad`
+10. `acquire.image` (act) -> size 512, exposure_s 0.2 (node `b`)
+11. `optics.focus` (act) -> `f0.defocus_m + 8e-6`
+12. `optics.focus` (read) -> node `high_dial`
+13. `optics.beam_tilt` (act) -> `x_rad: t0.x_rad - 0.006, y_rad: t0.y_rad`
+14. `acquire.image` (act) -> size 512, exposure_s 0.2 (node `c`)
+15. `optics.beam_tilt` (act) -> `x_rad: t0.x_rad + 0.006, y_rad: t0.y_rad`
+16. `acquire.image` (act) -> size 512, exposure_s 0.2 (node `d`)
+17. `optics.beam_tilt` (act) -> `x_rad: t0.x_rad, y_rad: t0.y_rad`
+18. `image_shift` (step) -> `before: a.image, after: b.image, pixel_m: a.pixel_m, trust: 0` (node `s_low`)
+19. `image_shift` (step) -> `before: c.image, after: d.image, pixel_m: c.pixel_m, trust: 0` (node `s_high`)
+20. `tilt_focus` (step) -> `now_m: f0.defocus_m, low_m: low_dial.defocus_m, high_m: high_dial.defocus_m, shift_low: [s_low.x_m, s_low.y_m], shift_high: [s_high.x_m, s_high.y_m], tilt_rad: 0.006` (node `fit`)
+21. `optics.focus` (act) -> `f0.defocus_m - fit.defocus_m` (node `correct`)
+22. Conditional edge: `correct` -> `f0` if `visits.correct < 3`, else end.
+23. Restore list: `optics.magnification`, `optics.intensity`, `optics.beam_tilt`.
+
+I will split this into two `draft_workflow` calls.
+First call: Create the workflow with nodes up to `b`.
+Second call: Patch the rest.
+
+Wait, the user said "create the workflow with its first few nodes and edges, then add the rest".
+Let's start with the first part.
+
+Nodes for part 1:
+- `intensity_set`: `{"act": "optics.intensity", "with": {"intensity": 0.7}}`
+- `mag_set`: `{"act": "optics.magnification", "with": {"magnification": 46000}}`
+- `f0`: `{"read": "optics.focus"}`
+- `t0`: `{"read": "optics.beam_tilt"}`
+- `set_low_f`: `{"act": "optics.focus", "with": {"defocus_m": "{f0.defocus_m - 8e-6}"}}`
+- `low_dial`: `{"read": "optics.focus"}`
+- `tilt_low_minus`: `{"act": "optics.beam_tilt", "with": {"x_rad": "{t0.x_rad - 0.006}", "y_rad": "{t0.y_rad}"}}`
+- `a`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.2}}`
+- `tilt_low_plus`: `{"act": "optics.beam_tilt", "with": {"x_rad": "{t0.x_rad + 0.006}", "y_rad": "{t0.y_rad}"}}`
+- `b`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.2}}`
+
+Edges for part 1:
+`intensity_set` -> `mag_set` -> `f0` -> `t0` -> `set_low_f` -> `low_dial` -> `tilt_low_minus` -> `a` -> `tilt_low_plus` -> `b`
+
+Wait, I should check the `write_a_workflow` manual first as requested by the tool description.</thought>
+[3] view_workflow {"name": "write_a_workflow"}
+    -> {"ok":true,"name":"write_a_workflow","guide":"# Write a microscope workflow\n\nA workflow is a small graph that drives instruments. You write it once as JSON. After that it runs by itself, without a language model, unless you put an agent in it.\n\n## Steps to follow\n\n1. Call find_nodes with the t
+[4] the model refused: the model gemma-4-31b-it refused: 503 [{
+  "error": {
+    "code": 503,
+    "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "status": "UNAVAILABLE"
+  }
+}
+]
+[5] the model refused: the model gemma-4-31b-it refused: 503 [{
+  "error": {
+    "code": 503,
+    "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "status": "UNAVAILABLE"
+  }
+}
+]
+[1] <thought>The user wants to create a workflow named `factory_tem_autofocus_v2` to bring the objective lens to focus.
+The workflow should follow a specific set of steps involving beam intensity, magnification, focus reading, beam tilting, image acquisition, image shift measurement, and a focus calculation using `tilt_focus`.
+It needs to iterate this process up to 3 times.
+It must restore magnification, intensity, and beam tilt.
+The success criterion is that the final `fit.defocus_m` is within 50 nm of zero.
+
+Plan:
+1.  Find the necessary roles and steps using `find_nodes`.
+    *   `optics.intensity`
+    *   `optics.magnification`
+    *   `optics.focus`
+    *   `optics.beam_tilt`
+    *   `acquire.image`
+    *   `image_shift`
+    *   `tilt_focus`
+2.  Read the specifications of these nodes using `view_workflow` (or `find_nodes` if they are tools/steps).
+3.  Draft the workflow `factory_tem_autofocus_v2` using `draft_workflow`.
+4.  Run the workflow using `run_workflow`.
+5.  Check the status and result using `workflow_status`.
+6.  Verify if the success criterion (final `fit.defocus_m` within 50 nm of zero) is met.
+
+Let's start by finding the nodes.</thought>
+[1] find_nodes {"query": "optics.intensity optics.magnification optics.focus optics.beam_tilt acquire.image image_shift tilt_focus"}
+    -> {"ok":true,"best":["role optics.intensity","role optics.magnification","role optics.focus","role optics.beam_tilt","role acquire.image","step image_shift","step tilt_focus"],"search":"by name","workflows":[],"roles":[{"role":"optics.intensity","does":"C2 condenser lens setting. It spreads or converg
+[2] the model refused: the model gemma-4-31b-it refused: 503 [{
+  "error": {
+    "code": 503,
+    "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "status": "UNAVAILABLE"
+  }
+}
+]
+[3] the model gemma-4-31b-it could not be reached: The read operation timed out
+[1] <thought>The user wants to create a workflow named `factory_tem_autofocus_v3` to bring the objective lens to focus.
+The user wants to create a workflow named `factory_tem_autofocus_v3` to bring the objective lens to focus.
+The workflow should follow a specific set of steps involving beam intensity, magnification, focus reading, beam tilting, image acquisition, image shift measurement, and a focus calculation step (`tilt_focus`).
+It needs to iterate this process up to 3 times.
+It must restore magnification, intensity, and beam tilt.
+The success criterion is that the final `fit.defocus_m` is within 50 nm of zero.
+
+Plan:
+1.  Find the necessary roles and steps using `find_nodes`. I need:
+    *   `optics.intensity`
+    *   `optics.magnification`
+    *   `optics.focus`
+    *   `optics.beam_tilt`
+    *   `acquire.image`
+    *   `image_shift`
+    *   `tilt_focus`
+2.  Read the specifications of these nodes using `view_workflow` (or `find_nodes` if it gives enough info, but `view_workflow` is better for inputs/outputs).
+3.  Draft the workflow `factory_tem_autofocus_v3` using `draft_workflow`.
+4.  Run the workflow using `run_workflow`.
+5.  Check the status and result using `workflow_status`.
+6.  Verify if the final `fit.defocus_m` is within 50 nm of zero.
+
+Let's start by finding the nodes.</thought>
+[1] find_nodes {"query": "optics.intensity optics.magnification optics.focus optics.beam_tilt acquire.image image_shift tilt_focus"}
+    -> {"ok":true,"best":["role optics.intensity","role optics.magnification","role optics.focus","role optics.beam_tilt","role acquire.image","step image_shift","step tilt_focus"],"search":"by name","workflows":[],"roles":[{"role":"optics.intensity","does":"C2 condenser lens setting. It spreads or converg
+[2] the model refused: the model gemma-4-31b-it refused: 503 [{
+  "error": {
+    "code": 503,
+    "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "status": "UNAVAILABLE"
+  }
+}
+]
+[3] <thought>The user is reminding me that my previous tool call was not valid JSON (although in the provided history it looks like it was, but I should follow the instruction to be cautious and perhaps break it down). Wait, the user says "Your last tool call was not valid JSON", but I only made one `find_nodes` call which was valid. Maybe they are referring to a hypothetical or a previous turn not shown? Or maybe they want me to be careful with the `draft_workflow` call because it's a large object.
+
+Actually, looking at the prompt, the user is giving me a specific instruction: "Write it again with less in one call: create the workflow with its first few nodes and edges, then add the rest with draft_workflow action patch."
+
+Wait, I haven't even called `draft_workflow` yet. I only called `find_nodes`.
+Ah, I see. The user might be anticipating a large JSON object for the workflow and wants me to split it.
+
+Let's review the workflow requirements:
+1.  `optics.intensity` (act, intensity 0.7)
+2.  `optics.magnification` (act, magnification 46000)
+3.  `optics.focus` (read, node f0)
+4.  `optics.beam_tilt` (read, node t0)
+5.  `optics.focus` (act, f0.defocus_m - 8e-6)
+6.  `optics.focus` (read, node low_dial)
+7.  `optics.beam_tilt` (act, x_rad: t0.x_rad - 0.006, y_rad: t0.y_rad)
+8.  `acquire.image` (act, size 512, exposure_s 0.2, node a)
+9.  `optics.beam_tilt` (act, x_rad: t0.x_rad + 0.006, y_rad: t0.y_rad)
+10. `acquire.image` (act, node b)
+11. `optics.focus` (act, f0.defocus_m + 8e-6)
+12. `optics.focus` (read, node high_dial)
+13. `optics.beam_tilt` (act, x_rad: t0.x_rad - 0.006, y_rad: t0.y_rad)
+14. `acquire.image` (act, node c)
+15. `optics.beam_tilt` (act, x_rad: t0.x_rad + 0.006, y_rad: t0.y_rad)
+16. `acquire.image` (act, node d)
+17. `optics.beam_tilt` (act, x_rad: t0.x_rad, y_rad: t0.y_rad)
+18. `image_shift` (step, before: a.image, after: b.image, pixel_m: a.pixel_m, trust 0, node s_low)
+19. `image_shift` (step, before: c.image, after: d.image, pixel_m: c.pixel_m, trust 0, node s_high)
+20. `tilt_focus` (step, now_m: f0.defocus_m, low_m: low_dial.defocus_m, high_m: high_dial.defocus_m, shift_low: [s_low.x_m, s_low.y_m], shift_high: [s_high.x_m, s_high.y_m], tilt_rad: 0.006, node fit)
+21. `optics.focus` (act, f0.defocus_m - fit.defocus_m, node correct)
+22. Conditional edge: `correct` -> `f0` if `visits.correct < 3`, else end.
+23. Restore list: `optics.magnification`, `optics.intensity`, `optics.beam_tilt`.
+
+I will start by creating the workflow with the first few nodes.
+
+Nodes:
+- `set_intensity`: `{"act": "optics.intensity", "with": {"intensity": 0.7}}`
+- `set_mag`: `{"act": "optics.magnification", "with": {"magnification": 46000}}`
+- `f0`: `{"read": "optics.focus"}`
+- `t0`: `{"read": "optics.beam_tilt"}`
+
+Edges:
+- `set_intensity` -> `set_mag`
+- `set_mag` -> `f0`
+- `f0` -> `t0`
+
+Wait, the user wants me to "create the workflow with its first few nodes and edges, then add the rest with draft_workflow action patch."
+
+Let's do the first part.</thought>
+[3] draft_workflow {"name": "factory_tem_autofocus_v3", "action": "create", "spec": {"nodes": [{"act": "optics.intensity", "id": "set_intensity", "with": {"intensity": 0.7}}, {"id": "set_mag", "act": "optics.magnification", "with": {"magnification": 46000}}, {"id": "f0", "read": "optics.focus"}, {"read": "optics.beam_
+    -> {"ok":false,"problems":["nodes must be an object"],"next":"nothing was saved. Fix these and call draft_workflow with action create again. Send the whole spec. Call find_nodes with the names for the inputs and outputs of a role, step or tool, or view_workflow with name write_a_workflow for the format
+[4] the model refused: the model gemma-4-31b-it refused: 503 [{
+  "error": {
+    "code": 503,
+    "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "status": "UNAVAILABLE"
+  }
+}
+]
+[5] <thought>The previous tool call failed because `nodes` must be an object, not a list. I need to provide `nodes` as a dictionary where keys are node IDs.
+
+Let's correct the `draft_workflow` call. I'll start with the first few nodes as requested.
+
+Nodes:
+- `set_intensity`: `{"act": "optics.intensity", "with": {"intensity": 0.7}}`
+- `set_mag`: `{"act": "optics.magnification", "with": {"magnification": 46000}}`
+- `f0`: `{"read": "optics.focus"}`
+- `t0`: `{"read": "optics.beam_tilt"}`
+
+Edges:
+- `set_intensity` -> `set_mag`
+- `set_mag` -> `f0`
+- `f0` -> `t0`
+
+Wait, the user said "Your last tool call was not valid JSON", but the system response showed `{"ok":false,"problems":["nodes must be an object"]}`. This means the JSON *was* valid, but the *schema* was wrong. However, the user's prompt is a repetition of a previous one or a system-generated correction. I will follow the instruction to create it in parts.
+
+Let's try again with `nodes` as an object.</thought>
+[5] draft_workflow {"guide": "Autofocus workflow using beam tilt method.", "action": "create", "spec": {"inputs": {}, "restore": ["optics.magnification", "optics.intensity", "optics.beam_tilt"], "outputs": {}, "description": "Brings the objective lens to focus using beam tilt.", "nodes": {"set_mag": {"with": {"magnifi
+    -> {"ok":false,"problems":["exactly one edge must leave start, and it can have no condition","node set_mag is never reached from start; add an edge to it, or remove it with a patch that has \"set_mag\": null in nodes","node set_intensity is never reached from start; add an edge to it, or remove it with
+[6] the model refused: the model gemma-4-31b-it refused: 503 [{
+  "error": {
+    "code": 503,
+    "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "status": "UNAVAILABLE"
+  }
+}
+]
+[1] <thought>The user wants to create a workflow named `factory_tem_autofocus_v4` to bring the objective lens to focus.
+The workflow should follow a specific set of steps involving beam intensity, magnification, focus reading, beam tilting, image acquisition, image shift measurement, and a focus calculation step (`tilt_focus`).
+It needs to iterate this process up to 3 times.
+It must restore magnification, intensity, and beam tilt.
+The success criterion is that the final `fit.defocus_m` is within 50 nm of zero.
+
+Plan:
+1.  Find the necessary roles and steps using `find_nodes`.
+    *   `optics.intensity`
+    *   `optics.magnification`
+    *   `optics.focus`
+    *   `optics.beam_tilt`
+    *   `acquire.image`
+    *   `image_shift`
+    *   `tilt_focus`
+2.  Read the specifications of these nodes using `view_workflow` (or `find_nodes` if they are tools/steps).
+3.  Draft the workflow `factory_tem_autofocus_v4` using `draft_workflow`.
+4.  Run the workflow using `run_workflow`.
+5.  Check the status and result using `workflow_status`.
+6.  Verify if the success criterion (final `fit.defocus_m` within 50 nm) is met.
+
+Let's start by finding the nodes.</thought>
+[1] find_nodes {"query": "optics.intensity optics.magnification optics.focus optics.beam_tilt acquire.image image_shift tilt_focus"}
+    -> {"ok":true,"best":["role optics.intensity","role optics.magnification","role optics.focus","role optics.beam_tilt","role acquire.image","step image_shift","step tilt_focus"],"search":"by name","workflows":[],"roles":[{"role":"optics.intensity","does":"C2 condenser lens setting. It spreads or converg
+[2] the model refused: the model gemma-4-31b-it refused: 503 [{
+  "error": {
+    "code": 503,
+    "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "status": "UNAVAILABLE"
+  }
+}
+]
+[3] <thought>The user is reminding me that my previous tool call was not valid JSON (although in the provided history it looks like it was, but I should follow the instruction to be cautious and perhaps break it down). Wait, the user says "Your last tool call was not valid JSON", but I only made one `find_nodes` call which was valid. Maybe they are referring to a hypothetical failure or a previous turn not shown? Regardless, the instructionThe user is reminding me that my previous tool call was not valid JSON (although in the provided history it looks like it was, but I should follow the instruction to be cautious and perhaps break it down). Wait, the user says "Your last tool call was not valid JSON", but I only made one `find_nodes` call which was valid. Maybe they are referring to a hypothetical failure or a previous turn not shown? Regardless, the instruction is to create the workflow in parts using `draft_workflow` with `action: create` and then `action: patch`.
+
+Wait, I haven't actually called `draft_workflow` yet. I just called `find_nodes`.
+The user's prompt says "Your last tool call was not valid JSON... create the workflow with its first few nodes and edges, then add the rest with draft_workflow action patch."
+This is strange because I haven't tried to create the workflow yet. But I will follow the instruction to build it incrementally.
+
+Let's review the workflow requirements:
+Name: `factory_tem_autofocus_v4`
+Inputs: None.
+Restore list: `optics.magnification`, `optics.intensity`, `optics.beam_tilt`.
+
+Nodes:
+1. `intensity_set`: `{"act": "optics.intensity", "with": {"intensity": 0.7}}`
+2. `mag_set`: `{"act": "optics.magnification", "with": {"magnification": 46000}}`
+3. `f0`: `{"read": "optics.focus"}`
+4. `t0`: `{"read": "optics.beam_tilt"}`
+5. `low_focus_set`: `{"act": "optics.focus", "with": {"defocus_m": "{f0.defocus_m - 8e-6}"}}`
+6. `low_dial`: `{"read": "optics.focus"}`
+7. `low_tilt_minus`: `{"act": "optics.beam_tilt", "with": {"x_rad": "{t0.x_rad - 0.006}", "y_rad": "{t0.y_rad}"}}`
+8. `a`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.2}}`
+9. `low_tilt_plus`: `{"act": "optics.beam_tilt", "with": {"x_rad": "{t0.x_rad + 0.006}", "y_rad": "{t0.y_rad}"}}`
+10. `b`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.2}}`
+11. `high_focus_set`: `{"act": "optics.focus", "with": {"defocus_m": "{f0.defocus_m + 8e-6}"}}`
+12. `high_dial`: `{"read": "optics.focus"}`
+13. `high_tilt_minus`: `{"act": "optics.beam_tilt", "with": {"x_rad": "{t0.x_rad - 0.006}", "y_rad": "{t0.y_rad}"}}`
+14. `c`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.2}}`
+15. `high_tilt_plus`: `{"act": "optics.beam_tilt", "with": {"x_rad": "{t0.x_rad + 0.006}", "y_rad": "{t0.y_rad}"}}`
+16. `d`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.2}}`
+17. `tilt_restore`: `{"act": "optics.beam_tilt", "with": {"x_rad": "{t0.x_rad}", "y_rad": "{t0.y_rad}"}}`
+18. `s_low`: `{"step": "image_shift", "with": {"before": "{a.image}", "after": "{b.image}", "pixel_m": "{a.pixel_m}", "trust": 0}}`
+19. `s_high`: `{"step": "image_shift", "with": {"before": "{c.image}", "after": "{d.image}", "pixel_m": "{c.pixel_m}", "trust": 0}}`
+20. `fit`: `{"step": "tilt_focus", "with": {"now_m": "{f0.defocus_m}", "low_m": "{low_dial.defocus_m}", "high_m": "{high_dial.defocus_m}", "shift_low": "[{s_low.x_m}, {s_low.y_m}]", "shift_high": "[{s_high.x_m}, {s_high.y_m}]", "tilt_rad": 0.006}}`
+21. `correct`: `{"act": "optics.focus", "with": {"defocus_m": "{f0.defocus_m - fit.defocus_m}"}}`
+
+Edges:
+- `intensity_set` -> `mag_set`
+- `mag_set` -> `f0`
+- `f0` -> `t0`
+- `t0` -> `low_focus_set`
+- `low_focus_set` -> `low_dial`
+- `low_dial` -> `low_tilt_minus`
+- `low_tilt_minus` -> `a`
+- `a` -> `low_tilt_plus`
+- `low_tilt_plus` -> `b`
+- `b` -> `high_focus_set`
+- `high_focus_set` -> `high_dial`
+- `high_dial` -> `high_tilt_minus`
+- `high_tilt_minus` -> `c`
+- `c` -> `high_tilt_plus`
+- `high_tilt_plus` -> `d`
+- `d` -> `tilt_restore`
+- `tilt_restore` -> `s_low`
+- `s_low` -> `s_high`
+- `s_high` -> `fit`
+- `fit` -> `correct`
+- `correct` -> `f0` (conditional: `visits.correct < 3`)
+- `correct` -> end (otherwise)
+
+Restore list: `optics.magnification`, `optics.intensity`, `optics.beam_tilt`.
+
+I'll start by creating the workflow with the first few nodes.</thought>
+[3] draft_workflow {"guide": "Autofocus workflow using beam tilt method.", "spec": {"restore": ["optics.magnification", "optics.intensity", "optics.beam_tilt"], "nodes": [{"id": "intensity_set", "act": "optics.intensity", "with": {"intensity": 0.7}}, {"id": "mag_set", "act": "optics.magnification", "with": {"magnifica
+    -> {"ok":false,"problems":["nodes must be an object"],"next":"nothing was saved. Fix these and call draft_workflow with action create again. Send the whole spec. Call find_nodes with the names for the inputs and outputs of a role, step or tool, or view_workflow with name write_a_workflow for the format
+[4] the model refused: the model gemma-4-31b-it refused: 503 [{
+  "error": {
+    "code": 503,
+    "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "status": "UNAVAILABLE"
+  }
+}
+]
+[5] <thought>The previous tool call failed because `nodes` must be an object, not a list. I need to provide `nodes` as an object where keys are node IDs. I also need to include `edges`.
+
+Let's refine the spec:
+`nodes`:
+```json
+{
+  "intensity_set": {"act": "optics.intensity", "with": {"intensity": 0.7}},
+  "mag_set": {"act": "optics.magnification", "with": {"magnification": 46000}},
+  "f0": {"read": "optics.focus"},
+  "t0": {"read": "optics.beam_tilt"}
+}
+```
+`edges`:
+```json
+[
+  ["intensity_set", "mag_set"],
+  ["mag_set", "f0"],
+  ["f0", "t0"]
+]
+```
+
+I will start with these.</thought>
+[5] draft_workflow {"action": "create", "spec": {"outputs": {}, "inputs": {}, "description": "Brings the objective lens to focus using beam tilt shifts.", "edges": [["intensity_set", "mag_set"], ["mag_set", "f0"], ["f0", "t0"]], "restore": ["optics.magnification", "optics.intensity", "optics.beam_tilt"], "nodes": {"in
+    -> {"ok":false,"problems":["exactly one edge must leave start, and it can have no condition","node intensity_set is never reached from start; add an edge to it, or remove it with a patch that has \"intensity_set\": null in nodes","node mag_set is never reached from start; add an edge to it, or remove i
+[6] the model refused: the model gemma-4-31b-it refused: 503 [{
+  "error": {
+    "code": 503,
+    "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "status": "UNAVAILABLE"
+  }
+}
+]
+[1] <thought>The user wants to create a workflow named `factory_tem_autofocus_v5` to bring the objective lens to focus.
+The workflow should follow a specific set of steps involving beam intensity, magnification, focus reading, beam tilting, image acquisition, image shift measurement, and a focus calculation step (`tilt_focus`).
+It needs to iterate this process up to 3 times.
+It must restore magnification, intensity, and beam tilt.
+The success criterion is that the final `fit.defocus_m` is within 50 nm of zero.
+
+Plan:
+1.  Find the necessary roles and steps using `find_nodes`.
+    *   `optics.intensity`
+    *   `optics.magnification`
+    *   `optics.focus`
+    *   `optics.beam_tilt`
+    *   `acquire.image`
+    *   `image_shift`
+    *   `tilt_focus`
+2.  Read the specifications of these nodes using `view_workflow` (or `find_nodes` if they are tools/steps).
+3.  Draft the workflow `factory_tem_autofocus_v5` using `draft_workflow`.
+4.  Run the workflow using `run_workflow`.
+5.  Check the status and result using `workflow_status`.
+6.  Verify if the success criterion (final `fit.defocus_m` within 50 nm of zero) is met.
+
+Let's start by finding the nodes.</thought>
+[1] find_nodes {"query": "optics.intensity optics.magnification optics.focus optics.beam_tilt acquire.image image_shift tilt_focus"}
+    -> {"ok":true,"best":["role optics.intensity","role optics.magnification","role optics.focus","role optics.beam_tilt","role acquire.image","step image_shift","step tilt_focus"],"search":"by name","workflows":[],"roles":[{"role":"optics.intensity","does":"C2 condenser lens setting. It spreads or converg
+[2] <thought>I have all the necessary roles and steps:
+- `optics.intensity` (role)
+- `optics.magnification` (role)
+- `optics.focus` (role)
+- `optics.beam_tilt` (role)
+- `acquire.image` (role)
+- `image_shift` (step)
+- `tilt_focus` (step)
+
+Now I will construct the workflow `factory_tem_autofocus_v5` according to the instructions.
+
+Workflow structure:
+1.  `intensity_set`: `{"act": "optics.intensity", "with": {"intensity": 0.7}}`
+2.  `mag_set`: `{"act": "optics.magnification", "with": {"magnification": 46000}}`
+3.  `f0`: `{"read": "optics.focus"}`
+4.  `t0`: `{"read": "optics.beam_tilt"}`
+5.  `low_focus_set`: `{"act": "optics.focus", "with": {"defocus_m": "{f0.defocus_m - 8e-6}"}}`
+6.  `low_dial`: `{"read": "optics.focus"}`
+7.  `low_tilt_minus`: `{"act": "optics.beam_tilt", "with": {"x_rad": "{t0.x_rad - 0.006}", "y_rad": "{t0.y_rad}"}}`
+8.  `a`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.2}}`
+9.  `low_tilt_plus`: `{"act": "optics.beam_tilt", "with": {"x_rad": "{t0.x_rad + 0.006}", "y_rad": "{t0.y_rad}"}}`
+10. `b`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.2}}`
+11. `high_focus_set`: `{"act": "optics.focus", "with": {"defocus_m": "{f0.defocus_m + 8e-6}"}}`
+12. `high_dial`: `{"read": "optics.focus"}`
+13. `high_tilt_minus`: `{"act": "optics.beam_tilt", "with": {"x_rad": "{t0.x_rad - 0.006}", "y_rad": "{t0.y_rad}"}}`
+14. `c`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.2}}`
+15. `high_tilt_plus`: `{"act": "optics.beam_tilt", "with": {"x_rad": "{t0.x_rad + 0.006}", "y_rad": "{t0.y_rad}"}}`
+16. `d`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.2}}`
+17. `tilt_restore`: `{"act": "optics.beam_tilt", "with": {"x_rad": "{t0.x_rad}", "y_rad": "{t0.y_rad}"}}`
+18. `s_low`: `{"step": "image_shift", "with": {"before": "{a.image}", "after": "{b.image}", "pixel_m": "{a.pixel_m}", "trust": 0}}`
+19. `s_high`: `{"step": "image_shift", "with": {"before": "{c.image}", "after": "{d.image}", "pixel_m": "{c.pixel_m}", "trust": 0}}`
+20. `fit`: `{"step": "tilt_focus", "with": {"now_m": "{f0.defocus_m}", "low_m": "{low_dial.defocus_m}", "high_m": "{high_dial.defocus_m}", "shift_low": "[{s_low.x_m}, {s_low.y_m}]", "shift_high": "[{s_high.x_m}, {s_high.y_m}]", "tilt_rad": 0.006}}`
+21. `correct`: `{"act": "optics.focus", "with": {"defocus_m": "{f0.defocus_m - fit.defocus_m}"}}`
+
+Edges:
+- `intensity_set` -> `mag_set`
+- `mag_set` -> `f0`
+- `f0` -> `t0`
+- `t0` -> `low_focus_set`
+- `low_focus_set` -> `low_dial`
+- `low_dial` -> `low_tilt_minus`
+- `low_tilt_minus` -> `a`
+- `a` -> `low_tilt_plus`
+- `low_tilt_plus` -> `b`
+- `b` -> `high_focus_set`
+- `high_focus_set` -> `high_dial`
+- `high_dial` -> `high_tilt_minus`
+- `high_tilt_minus` -> `c`
+- `c` -> `high_tilt_plus`
+- `high_tilt_plus` -> `d`
+- `d` -> `tilt_restore`
+- `tilt_restore` -> `s_low`
+- `s_low` -> `s_high`
+- `s_high` -> `fit`
+- `fit` -> `correct`
+- `correct` -> `f0` (conditional: `visits.correct < 3`)
+- `correct` -> end (conditional: `visits.correct >= 3`)
+
+Restore list: `optics.magnification`, `optics.intensity`, `optics.beam_tilt`.
+
+Wait, the conditional edge is "when visits.correct < 3, otherwise to the end, max_visits 3".
+The `visits` object is usually available in the workflow context.
+
+Let's refine the `draft_workflow` spec.
+
+Inputs: None.
+Outputs: `fit.defocus_m`.
+
+Wait, the prompt says "Go back from correct to f0 with a conditional edge: when visits.correct < 3, otherwise to the end, max_visits 3."
+In the `draft_workflow` spec, edges can have conditions.
+
+Let's double check the `write_a_workflow` manual if I'm unsure about the syntax for conditional edges and `visits`.
+Actually, I'll just use the standard format for edges.
+
+One detail: "It must put back any magnification, beam or tilt setting it changes, except the focus."
+This is handled by the `restore` list in the workflow spec.
+
+Let's check the `write_a_workflow` manual first to be sure about the `restore` list and conditional edges.</thought>
+[2] view_workflow {"name": "write_a_workflow"}
+    -> {"ok":true,"name":"write_a_workflow","guide":"# Write a microscope workflow\n\nA workflow is a small graph that drives instruments. You write it once as JSON. After that it runs by itself, without a language model, unless you put an agent in it.\n\n## Steps to follow\n\n1. Call find_nodes with the t
+[3] <thought
+>I have the manual. Now I can build the workflow.
+
+Nodes:
+- `intensity_set`: `{"act": "optics.intensity", "with": {"intensity": 0.7}}`
+- `mag_set`: `{"act": "optics.magnification", "with": {"magnification": 46000}}`
+- `f0`: `{"read": "optics.focus"}`
+- `t0`: `{"read": "optics.beam_tilt"}`
+- `low_focus_set`: `{"act": "optics.focus", "with": {"defocus_m": "{f0.defocus_m - 8e-6}"}}`
+- `low_dial`: `{"read": "optics.focus"}`
+- `low_tilt_minus`: `{"act": "optics.beam_tilt", "with": {"x_rad": "{t0.x_rad - 0.006}", "y_rad": "{t0.y_rad}"}}`
+- `a`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.2}}`
+- `low_tilt_plus`: `{"act": "optics.beam_tilt", "with": {"x_rad": "{t0.x_rad + 0.006}", "y_rad": "{t0.y_rad}"}}`
+- `b`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.2}}`
+- `high_focus_set`: `{"act": "optics.focus", "with": {"defocus_m": "{f0.defocus_m + 8e-6}"}}`
+- `high_dial`: `{"read": "optics.focus"}`
+- `high_tilt_minus`: `{"act": "optics.beam_tilt", "with": {"x_rad": "{t0.x_rad - 0.006}", "y_rad": "{t0.y_rad}"}}`
+- `c`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.2}}`
+- `high_tilt_plus`: `{"act": "optics.beam_tilt", "with": {"x_rad": "{t0.x_rad + 0.006}", "y_rad": "{t0.y_rad}"}}`
+- `d`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.2}}`
+- `tilt_restore`: `{"act": "optics.beam_tilt", "with": {"x_rad": "{t0.x_rad}", "y_rad": "{t0.y_rad}"}}`
+- `s_low`: `{"step": "image_shift", "with": {"before": "{a.image}", "after": "{b.image}", "pixel_m": "{a.pixel_m}", "trust": 0}}`
+- `s_high`: `{"step": "image_shift", "with": {"before": "{c.image}", "after": "{d.image}", "pixel_m": "{c.pixel_m}", "trust": 0}}`
+- `fit`: `{"step": "tilt_focus", "with": {"now_m": "{f0.defocus_m}", "low_m": "{low_dial.defocus_m}", "high_m": "{high_dial.defocus_m}", "shift_low": "[{s_low.x_m}, {s_low.y_m}]", "shift_high": "[{s_high.x_m}, {s_high.y_m}]", "tilt_rad": 0.006}}`
+- `correct`: `{"act": "optics.focus", "with": {"defocus_m": "{f0.defocus_m - fit.defocus_m}"}}`
+
+Edges:
+- `["start", "intensity_set"]`
+- `["intensity_set", "mag_set"]`
+- `["mag_set", "f0"]`
+- `["f0", "t0"]`
+- `["t0", "low_focus_set"]`
+- `["low_focus_set", "low_dial"]`
+- `["low_dial", "low_tilt_minus"]`
+- `["low_tilt_minus", "a"]`
+- `["a", "low_tilt_plus"]`
+- `["low_tilt_plus", "b"]`
+- `["b", "high_focus_set"]`
+- `["high_focus_set", "high_dial"]`
+- `["high_dial", "high_tilt_minus"]`
+- `["high_tilt_minus", "c"]`
+- `["c", "high_tilt_plus"]`
+- `["high_tilt_plus", "d"]`
+- `["d", "tilt_restore"]`
+- `["tilt_restore", "s_low"]`
+- `["s_low", "s_high"]`
+- `["s_high", "fit"]`
+- `["fit", "correct"]`
+- `{"from": "correct", "when": "visits.correct < 3", "to": "f0", "otherwise": "end", "max_visits": 3}`
+
+Restore: `["optics.magnification", "optics.intensity", "optics.beam_tilt"]`
+Outputs: `{"defocus_m": "{fit.defocus_m}"}`
+
+Wait, the prompt says "Go back from correct to f0 with a conditional edge: when visits.correct < 3, otherwise to the end, max_visits 3."
+The `visits.correct` is 0 before the first time it finishes.
+So after the first `correct` finishes, `visits.correct` is 1.
+If we want it to run 3 times:
+1st run: `correct` finishes, `visits.correct` = 1. `1 < 3` is true, go to `f0`.
+2nd run: `correct` finishes, `visits.correct` = 2. `2 < 3` is true, go to `f0`.
+3rd run: `correct` finishes, `visits.correct` = 3. `3 < 3` is false, go to `end`.
+This will result in 3 corrections.
+
+Let's check the `max_visits` logic. "At the limit the run fails, so the when text must end the loop first."
+If `max_visits` is 3, and we go back to `f0`, `f0` is the target.
+Wait, the target of the edge is `f0`. So `max_visits` should be on the edge to `f0`.
+The target node is `f0`.
+So `{"from": "correct", "when": "visits.correct < 3", "to": "f0", "otherwise": "end", "max_visits": 3}`.
+Wait, if `f0` is the target, `visits.f0` will be incremented.
+The prompt says "when visits.correct < 3".
+Let's use `visits.correct` in the `when` and `f0` as the `to`.
+The `max_visits` applies to the target node `f0`.
+If `f0` is visited 3 times, it's okay.
+Actually, the loop is `f0 -> ... -> correct -> f0`.
+The first time `f0` runs, it's not from the loop edge.
+The second time `f0` runs, it's from the loop edge.
+The third time `f0` runs, it's from the loop edge.
+So `f0` will be visited 3 times in total.
+The `max_visits` should be at least 3.
+
+Let's double check the `visits` logic.
+`visits.correct` is the number of times `correct` has finished.
+1st time `correct` finishes: `visits.correct` = 1. `1 < 3` is true -> `f0`.
+2nd time `correct` finishes: `visits.correct` = 2. `2 < 3` is true -> `f0`.
+3rd time `correct` finishes: `visits.correct` = 3. `3 < 3` is false -> `end`.
+This means `correct` runs 3 times.
+`f0` runs 3 times (once from `mag_set`, twice from `correct`).
+So `max_visits` for `f0` should be 3.
+
+Wait, the prompt says "when visits.correct < 3, otherwise to the end, max_visits 3".
+I will follow this exactly.
+
+One more thing: "Success: the run finishes, and the last fit.defocus_m is within 50 nm of zero."
+I should probably add a check node to ensure the run fails if it's not within 50 nm, but the prompt says "tell me what it measured" and "whether it meets the criterion". It doesn't explicitly ask for a check node in the workflow, but it's good practice. However, the prompt says "Build it in this order", and doesn't mention a check node. I'll stick to the requested order.
+
+Let's draft it.</thought>
+[3] draft_workflow {"guide": "Autofocus workflow using beam tilt. It measures defocus by shifting the beam and comparing images at two focus settings. It iterates 3 times to converge to zero defocus.", "spec": {"inputs": {}, "nodes": {"fit": {"step": "tilt_focus", "with": {"now_m": "{f0.defocus_m}", "tilt_rad": 0.006,
+    -> {"ok":false,"problems":["node fit shift_low must be list, not str","node fit shift_high must be list, not str"],"next":"nothing was saved. Fix these and call draft_workflow with action create again. Send the whole spec. Call find_nodes with the names for the inputs and outputs of a role, step or too
+[4] <thought
+>The `shift_low` and `shift_high` inputs for `tilt_focus` must be lists, not strings.
+In the spec, I wrote `"{s_low.x_m}, {s_low.y_m}"` inside brackets, but it was passed as a string.
+According to the manual, expressions are in curly braces.
+For a list, I should probably use `["{s_low.x_m}", "{s_low.y_m}"]`.
+
+Let's try that.</thought>
+[4] draft_workflow {"name": "factory_tem_autofocus_v5", "guide": "Autofocus workflow using beam tilt. It measures defocus by shifting the beam and comparing images at two focus settings. It iterates 3 times to converge to zero defocus.", "reason": "Fix list format for shift_low and shift_high in tilt_focus node.", "ac
+    -> {"ok":true,"name":"factory_tem_autofocus_v5","version":1,"hash":"ff354c8a337e6c9a25574d5b21cde4191ba16c49affddc60ff3857f6b4e1ae6e","mermaid":"---\nconfig:\n  flowchart:\n    curve: linear\n---\ngraph TD;\n\t__start__([<p>__start__</p>]):::first\n\thigh_dial(high_dial)\n\tlow_focus_set(low_focus_set)
+[5] <thought
+>The workflow is saved. Now I will run it.</thought>
+[5] run_workflow {"name": "factory_tem_autofocus_v5"}
+    -> {"ok":true,"run_id":"917f325bee5a","workflow":"factory_tem_autofocus_v5","state":"done","started":1797492623.074922,"inputs":{},"outputs":{"defocus_m":-8.324748711041995e-9},"ended":1797492633.684922,"seconds":10.61,"calls":56,"left_changed":["optics.focus"],"next":"it ran without an error, which do
+[6] <thought
+>The workflow finished.
+The output `defocus_m` is `-8.324748711041995e-9` metres.
+This is approximately -8.32 nm.
+The success criterion is "a true defocus within 50 nm of zero".
+-8.32 nm is within 50 nm of zero.
+
+The run was successful.
+I will now report the result.</thought>I have created the workflow `factory_tem_autofocus_v5` as requested. It uses beam tilt measurements at two focus settings to determine the objective defocus and corrects it iteratively up to three times.
+
+The run returned a final measured defocus of -8.32 nm. This meets the success criterion of being within 50 nm of zero.I have created the workflow `factory_tem_autofocus_v5` as requested. It measures the objective defocus by comparing image shifts from opposite beam tilts at two different focus settings, then corrects the focus iteratively up to three times.
+
+The run returned a final measured defocus of -8.32 nm, which meets the success criterion of being within 50 nm of zero.
+tem_autofocus: holdout_passed after 5 candidates

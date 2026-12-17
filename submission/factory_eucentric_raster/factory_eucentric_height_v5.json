@@ -1,0 +1,275 @@
+{
+  "name": "factory_eucentric_height_v5",
+  "restore": [
+    "optics.magnification",
+    "optics.intensity",
+    "optics.beam_tilt"
+  ],
+  "description": "Sets the stage height Z to the eucentric height.",
+  "outputs": {
+    "final_defocus": "{fit.defocus_m}"
+  },
+  "edges": [
+    [
+      "start",
+      "set_intensity"
+    ],
+    [
+      "set_intensity",
+      "set_mag"
+    ],
+    [
+      "set_mag",
+      "set_focus_0"
+    ],
+    [
+      "set_focus_0",
+      "f0"
+    ],
+    [
+      "f0",
+      "t0"
+    ],
+    [
+      "t0",
+      "set_low_focus"
+    ],
+    [
+      "set_low_focus",
+      "low_dial"
+    ],
+    [
+      "low_dial",
+      "tilt_low_a"
+    ],
+    [
+      "tilt_low_a",
+      "a"
+    ],
+    [
+      "a",
+      "tilt_low_b"
+    ],
+    [
+      "tilt_low_b",
+      "b"
+    ],
+    [
+      "b",
+      "set_high_focus"
+    ],
+    [
+      "set_high_focus",
+      "high_dial"
+    ],
+    [
+      "high_dial",
+      "tilt_high_c"
+    ],
+    [
+      "tilt_high_c",
+      "c"
+    ],
+    [
+      "c",
+      "tilt_high_d"
+    ],
+    [
+      "tilt_high_d",
+      "d"
+    ],
+    [
+      "d",
+      "reset_tilt"
+    ],
+    [
+      "reset_tilt",
+      "reset_focus"
+    ],
+    [
+      "reset_focus",
+      "s_low"
+    ],
+    [
+      "s_low",
+      "s_high"
+    ],
+    [
+      "s_high",
+      "fit"
+    ],
+    [
+      "fit",
+      "z0"
+    ],
+    [
+      "z0",
+      "correct"
+    ],
+    {
+      "when": "visits.correct < 4",
+      "max_visits": 4,
+      "otherwise": "end",
+      "to": "f0",
+      "from": "correct"
+    }
+  ],
+  "nodes": {
+    "set_intensity": {
+      "with": {
+        "intensity": 0.7
+      },
+      "act": "optics.intensity"
+    },
+    "set_focus_0": {
+      "act": "optics.focus",
+      "with": {
+        "defocus_m": 0
+      }
+    },
+    "t0": {
+      "read": "optics.beam_tilt"
+    },
+    "set_mag": {
+      "act": "optics.magnification",
+      "with": {
+        "magnification": 46000
+      }
+    },
+    "fit": {
+      "step": "tilt_focus",
+      "with": {
+        "shift_high": [
+          "{s_high.x_m}",
+          "{s_high.y_m}"
+        ],
+        "high_m": "{high_dial.defocus_m}",
+        "shift_low": [
+          "{s_low.x_m}",
+          "{s_low.y_m}"
+        ],
+        "tilt_rad": "{[0.001, 0.003, 0.003, 0.003, 0.003][visits.f0 - 1]}",
+        "now_m": "{f0.defocus_m}",
+        "low_m": "{low_dial.defocus_m}"
+      }
+    },
+    "f0": {
+      "read": "optics.focus"
+    },
+    "z0": {
+      "read": "stage.move"
+    },
+    "tilt_high_d": {
+      "act": "optics.beam_tilt",
+      "with": {
+        "y_rad": "{t0.y_rad}",
+        "x_rad": "{t0.x_rad + [0.001, 0.003, 0.003, 0.003, 0.003][visits.f0 - 1]}"
+      }
+    },
+    "high_dial": {
+      "read": "optics.focus"
+    },
+    "reset_tilt": {
+      "with": {
+        "y_rad": "{t0.y_rad}",
+        "x_rad": "{t0.x_rad}"
+      },
+      "act": "optics.beam_tilt"
+    },
+    "correct": {
+      "act": "stage.move",
+      "with": {
+        "z_m": "{z0.z_m - fit.defocus_m}"
+      }
+    },
+    "set_high_focus": {
+      "act": "optics.focus",
+      "with": {
+        "defocus_m": "{f0.defocus_m + 1e-5}"
+      }
+    },
+    "tilt_low_a": {
+      "act": "optics.beam_tilt",
+      "with": {
+        "y_rad": "{t0.y_rad}",
+        "x_rad": "{t0.x_rad - [0.001, 0.003, 0.003, 0.003, 0.003][visits.f0 - 1]}"
+      }
+    },
+    "tilt_low_b": {
+      "with": {
+        "y_rad": "{t0.y_rad}",
+        "x_rad": "{t0.x_rad + [0.001, 0.003, 0.003, 0.003, 0.003][visits.f0 - 1]}"
+      },
+      "act": "optics.beam_tilt"
+    },
+    "set_low_focus": {
+      "with": {
+        "defocus_m": "{f0.defocus_m - 1e-5}"
+      },
+      "act": "optics.focus"
+    },
+    "low_dial": {
+      "read": "optics.focus"
+    },
+    "s_low": {
+      "with": {
+        "before": "{a.image}",
+        "after": "{b.image}",
+        "trust": 0,
+        "pixel_m": "{a.pixel_m}"
+      },
+      "step": "image_shift"
+    },
+    "d": {
+      "act": "acquire.image",
+      "with": {
+        "size": 512,
+        "exposure_s": 0.2
+      }
+    },
+    "reset_focus": {
+      "act": "optics.focus",
+      "with": {
+        "defocus_m": "{f0.defocus_m}"
+      }
+    },
+    "s_high": {
+      "with": {
+        "pixel_m": "{c.pixel_m}",
+        "before": "{c.image}",
+        "after": "{d.image}",
+        "trust": 0
+      },
+      "step": "image_shift"
+    },
+    "c": {
+      "act": "acquire.image",
+      "with": {
+        "exposure_s": 0.2,
+        "size": 512
+      }
+    },
+    "tilt_high_c": {
+      "act": "optics.beam_tilt",
+      "with": {
+        "y_rad": "{t0.y_rad}",
+        "x_rad": "{t0.x_rad - [0.001, 0.003, 0.003, 0.003, 0.003][visits.f0 - 1]}"
+      }
+    },
+    "a": {
+      "act": "acquire.image",
+      "with": {
+        "exposure_s": 0.2,
+        "size": 512
+      }
+    },
+    "b": {
+      "act": "acquire.image",
+      "with": {
+        "exposure_s": 0.2,
+        "size": 512
+      }
+    }
+  },
+  "inputs": {}
+}

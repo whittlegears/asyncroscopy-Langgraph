@@ -1,0 +1,116 @@
+{
+  "name": "factory_raster_count_v2",
+  "description": "Counts particles in a 2x2um rectangle.",
+  "nodes": {
+    "fov": {
+      "with": {
+        "value": "{max(inputs.width_m, inputs.height_m) * 1.04 + 9e-8}"
+      },
+      "step": "calculate"
+    },
+    "move": {
+      "with": {
+        "x_m": "{inputs.x_m}",
+        "y_m": "{inputs.y_m}"
+      },
+      "act": "stage.move"
+    },
+    "blank": {
+      "act": "beam.blank",
+      "with": {
+        "blanked": false
+      }
+    },
+    "pos": {
+      "read": "stage.move"
+    },
+    "parts": {
+      "with": {
+        "image": "{scan.image}",
+        "largest_m": 3e-08,
+        "pixel_m": "{scan.pixel_m}",
+        "smallest_m": 3e-09
+      },
+      "step": "size_particles"
+    },
+    "inside": {
+      "with": {
+        "ranges": {
+          "x_m": [
+            "{inputs.x_m - pos.x_m - inputs.width_m / 2}",
+            "{inputs.x_m - pos.x_m + inputs.width_m / 2}"
+          ],
+          "y_m": [
+            "{inputs.y_m - pos.y_m - inputs.height_m / 2}",
+            "{inputs.y_m - pos.y_m + inputs.height_m / 2}"
+          ]
+        },
+        "found": "{parts.found}"
+      },
+      "step": "keep"
+    },
+    "scan": {
+      "act": "acquire.scan",
+      "with": {
+        "size": 2048,
+        "fov_m": "{fov.value}",
+        "dwell_s": 2e-06
+      }
+    }
+  },
+  "edges": [
+    [
+      "start",
+      "blank"
+    ],
+    [
+      "blank",
+      "move"
+    ],
+    [
+      "move",
+      "pos"
+    ],
+    [
+      "pos",
+      "fov"
+    ],
+    [
+      "fov",
+      "scan"
+    ],
+    [
+      "scan",
+      "parts"
+    ],
+    [
+      "parts",
+      "inside"
+    ],
+    [
+      "inside",
+      "end"
+    ]
+  ],
+  "inputs": {
+    "width_m": {
+      "type": "number"
+    },
+    "height_m": {
+      "type": "number"
+    },
+    "x_m": {
+      "type": "number"
+    },
+    "y_m": {
+      "type": "number"
+    }
+  },
+  "restore": [
+    "optics.fov",
+    "beam.blank"
+  ],
+  "outputs": {
+    "count": "{inside.count}"
+  }
+}

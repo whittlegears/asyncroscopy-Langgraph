@@ -1,0 +1,9 @@
+eucentric_height     seed 101  ok    16.6 s  {"start_um": 5.718892738432624, "end_um": -0.0061000713246812666}
+eucentric_height     seed 102  ok    16.7 s  {"start_um": 6.52231060329359, "end_um": 0.011849256094990324}
+eucentric_height     seed 103  ok    15.7 s  {"start_um": -6.417131621553563, "end_um": -0.008677432160816956}
+eucentric_height     seed 104  ok    15.8 s  {"start_um": 5.493814231851139, "end_um": -0.01263118455777068}
+eucentric_height     seed 105  ok    15.5 s  {"start_um": -7.6316609111381695, "end_um": -0.012060325325864873}
+
+score 0.190
+/private/tmp/claude-501/s/449144525865/scratchpad/challenge/MLM3_Challenges/mlm3/skills.py:134: DeprecationWarning: The function 'unblank' is deprecated and will be removed in version 1.21
+  m.vacuum.column_valves.open(); m.optics.unblank()

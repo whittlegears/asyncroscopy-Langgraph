@@ -1,0 +1,9 @@
+raster_count         seed 1  ok    15.7 s  {"true": 222, "count": 218, "relative_error": 0.018018018018018018}
+raster_count         seed 2  ok    15.1 s  {"true": 210, "count": 232, "relative_error": 0.10476190476190476}
+raster_count         seed 3  ok    15.9 s  {"true": 252, "count": 239, "relative_error": 0.051587301587301584}
+raster_count         seed 4  ok    16.0 s  {"true": 217, "count": 217, "relative_error": 0.0}
+raster_count         seed 5  ok    16.0 s  {"true": 250, "count": 253, "relative_error": 0.012}
+
+score 0.190
+/private/tmp/claude-501/s/449144525865/scratchpad/challenge/MLM3_Challenges/mlm3/skills.py:134: DeprecationWarning: The function 'unblank' is deprecated and will be removed in version 1.21
+  m.vacuum.column_valves.open(); m.optics.unblank()

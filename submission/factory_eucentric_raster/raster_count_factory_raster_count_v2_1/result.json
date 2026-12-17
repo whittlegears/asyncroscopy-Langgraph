@@ -1,0 +1,57 @@
+{
+ "score": 0.1900297713308418,
+ "tasks": {
+  "raster_count": {
+   "score": 0.9501488566542091,
+   "success_rate": 1.0,
+   "mean_seconds": 15.739999999999998,
+   "runs": [
+    {
+     "seed": 1,
+     "ok": true,
+     "seconds": 15.7,
+     "error": null,
+     "true": 222,
+     "count": 218,
+     "relative_error": 0.018018018018018018
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "seconds": 15.1,
+     "error": null,
+     "true": 210,
+     "count": 232,
+     "relative_error": 0.10476190476190476
+    },
+    {
+     "seed": 3,
+     "ok": true,
+     "seconds": 15.9,
+     "error": null,
+     "true": 252,
+     "count": 239,
+     "relative_error": 0.051587301587301584
+    },
+    {
+     "seed": 4,
+     "ok": true,
+     "seconds": 16.0,
+     "error": null,
+     "true": 217,
+     "count": 217,
+     "relative_error": 0.0
+    },
+    {
+     "seed": 5,
+     "ok": true,
+     "seconds": 16.0,
+     "error": null,
+     "true": 250,
+     "count": 253,
+     "relative_error": 0.012
+    }
+   ]
+  }
+ }
+}

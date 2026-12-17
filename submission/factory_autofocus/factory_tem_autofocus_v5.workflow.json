@@ -1,0 +1,248 @@
+{
+  "name": "factory_tem_autofocus_v5",
+  "nodes": {
+    "high_dial": {
+      "read": "optics.focus"
+    },
+    "low_focus_set": {
+      "with": {
+        "defocus_m": "{f0.defocus_m - 8e-6}"
+      },
+      "act": "optics.focus"
+    },
+    "s_low": {
+      "with": {
+        "trust": 0,
+        "before": "{a.image}",
+        "after": "{b.image}",
+        "pixel_m": "{a.pixel_m}"
+      },
+      "step": "image_shift"
+    },
+    "high_tilt_minus": {
+      "act": "optics.beam_tilt",
+      "with": {
+        "y_rad": "{t0.y_rad}",
+        "x_rad": "{t0.x_rad - 0.006}"
+      }
+    },
+    "low_tilt_plus": {
+      "with": {
+        "x_rad": "{t0.x_rad + 0.006}",
+        "y_rad": "{t0.y_rad}"
+      },
+      "act": "optics.beam_tilt"
+    },
+    "a": {
+      "with": {
+        "exposure_s": 0.2,
+        "size": 512
+      },
+      "act": "acquire.image"
+    },
+    "f0": {
+      "read": "optics.focus"
+    },
+    "intensity_set": {
+      "with": {
+        "intensity": 0.7
+      },
+      "act": "optics.intensity"
+    },
+    "t0": {
+      "read": "optics.beam_tilt"
+    },
+    "high_focus_set": {
+      "act": "optics.focus",
+      "with": {
+        "defocus_m": "{f0.defocus_m + 8e-6}"
+      }
+    },
+    "d": {
+      "act": "acquire.image",
+      "with": {
+        "size": 512,
+        "exposure_s": 0.2
+      }
+    },
+    "fit": {
+      "with": {
+        "now_m": "{f0.defocus_m}",
+        "low_m": "{low_dial.defocus_m}",
+        "shift_low": [
+          "{s_low.x_m}",
+          "{s_low.y_m}"
+        ],
+        "tilt_rad": 0.006,
+        "shift_high": [
+          "{s_high.x_m}",
+          "{s_high.y_m}"
+        ],
+        "high_m": "{high_dial.defocus_m}"
+      },
+      "step": "tilt_focus"
+    },
+    "s_high": {
+      "step": "image_shift",
+      "with": {
+        "trust": 0,
+        "pixel_m": "{c.pixel_m}",
+        "before": "{c.image}",
+        "after": "{d.image}"
+      }
+    },
+    "c": {
+      "with": {
+        "size": 512,
+        "exposure_s": 0.2
+      },
+      "act": "acquire.image"
+    },
+    "mag_set": {
+      "with": {
+        "magnification": 46000
+      },
+      "act": "optics.magnification"
+    },
+    "tilt_restore": {
+      "with": {
+        "y_rad": "{t0.y_rad}",
+        "x_rad": "{t0.x_rad}"
+      },
+      "act": "optics.beam_tilt"
+    },
+    "low_dial": {
+      "read": "optics.focus"
+    },
+    "correct": {
+      "with": {
+        "defocus_m": "{f0.defocus_m - fit.defocus_m}"
+      },
+      "act": "optics.focus"
+    },
+    "high_tilt_plus": {
+      "act": "optics.beam_tilt",
+      "with": {
+        "y_rad": "{t0.y_rad}",
+        "x_rad": "{t0.x_rad + 0.006}"
+      }
+    },
+    "b": {
+      "act": "acquire.image",
+      "with": {
+        "exposure_s": 0.2,
+        "size": 512
+      }
+    },
+    "low_tilt_minus": {
+      "with": {
+        "y_rad": "{t0.y_rad}",
+        "x_rad": "{t0.x_rad - 0.006}"
+      },
+      "act": "optics.beam_tilt"
+    }
+  },
+  "outputs": {
+    "defocus_m": "{fit.defocus_m}"
+  },
+  "restore": [
+    "optics.magnification",
+    "optics.intensity",
+    "optics.beam_tilt"
+  ],
+  "description": "Brings the objective lens to focus using beam tilt measurements.",
+  "edges": [
+    [
+      "start",
+      "intensity_set"
+    ],
+    [
+      "intensity_set",
+      "mag_set"
+    ],
+    [
+      "mag_set",
+      "f0"
+    ],
+    [
+      "f0",
+      "t0"
+    ],
+    [
+      "t0",
+      "low_focus_set"
+    ],
+    [
+      "low_focus_set",
+      "low_dial"
+    ],
+    [
+      "low_dial",
+      "low_tilt_minus"
+    ],
+    [
+      "low_tilt_minus",
+      "a"
+    ],
+    [
+      "a",
+      "low_tilt_plus"
+    ],
+    [
+      "low_tilt_plus",
+      "b"
+    ],
+    [
+      "b",
+      "high_focus_set"
+    ],
+    [
+      "high_focus_set",
+      "high_dial"
+    ],
+    [
+      "high_dial",
+      "high_tilt_minus"
+    ],
+    [
+      "high_tilt_minus",
+      "c"
+    ],
+    [
+      "c",
+      "high_tilt_plus"
+    ],
+    [
+      "high_tilt_plus",
+      "d"
+    ],
+    [
+      "d",
+      "tilt_restore"
+    ],
+    [
+      "tilt_restore",
+      "s_low"
+    ],
+    [
+      "s_low",
+      "s_high"
+    ],
+    [
+      "s_high",
+      "fit"
+    ],
+    [
+      "fit",
+      "correct"
+    ],
+    {
+      "to": "f0",
+      "from": "correct",
+      "max_visits": 3,
+      "when": "visits.correct < 3",
+      "otherwise": "end"
+    }
+  ],
+  "inputs": {}
+}

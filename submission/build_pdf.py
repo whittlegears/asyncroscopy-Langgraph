@@ -12,8 +12,8 @@ HERE = Path(__file__).resolve().parent
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
 CSS = """
-@page { size: A4; margin: 13mm 15mm; }
-body { font: 9.6pt/1.36 Helvetica, Arial, sans-serif; color: #191919; }
+@page { size: A4; margin: 9mm 13mm; }
+body { font: 9.4pt/1.32 Helvetica, Arial, sans-serif; color: #191919; }
 h1 { font-size: 16pt; margin: 0 0 2pt; }
 h2 { font-size: 11pt; margin: 9pt 0 3pt; }
 p, li { margin: 0 0 4pt; }
@@ -71,11 +71,24 @@ def convert(markdown: str) -> str:
 
 def main() -> None:
     page = HERE / "SUMMARY.html"
-    page.write_text(f"<!DOCTYPE html><html><head><meta charset='utf-8'><style>{CSS}</style></head>"
-                    f"<body>{convert((HERE / 'SUMMARY.md').read_text())}</body></html>", encoding="utf-8")
-    subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-pdf-header-footer",
-                    f"--print-to-pdf={HERE / 'SUMMARY_draft.pdf'}", page.as_uri()],
-                   check=True, capture_output=True, timeout=120)
+    page.write_text(
+        f"<!DOCTYPE html><html><head><meta charset='utf-8'><style>{CSS}</style></head>"
+        f"<body>{convert((HERE / 'SUMMARY.md').read_text())}</body></html>",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        [
+            CHROME,
+            "--headless=new",
+            "--disable-gpu",
+            "--no-pdf-header-footer",
+            f"--print-to-pdf={HERE / 'SUMMARY_draft.pdf'}",
+            page.as_uri(),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=120,
+    )
     page.unlink()
     print("wrote", HERE / "SUMMARY_draft.pdf")
 

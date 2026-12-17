@@ -1,0 +1,62 @@
+{
+ "score": 0.18922669357890753,
+ "tasks": {
+  "find_particles": {
+   "score": 0.9461334678945377,
+   "success_rate": 1.0,
+   "mean_seconds": 17.080000000000002,
+   "runs": [
+    {
+     "seed": 101,
+     "ok": true,
+     "seconds": 17.4,
+     "error": null,
+     "true": 194,
+     "found": 214,
+     "matched": 181,
+     "f1": 0.8872549019607844
+    },
+    {
+     "seed": 102,
+     "ok": true,
+     "seconds": 17.3,
+     "error": null,
+     "true": 284,
+     "found": 301,
+     "matched": 271,
+     "f1": 0.9264957264957264
+    },
+    {
+     "seed": 103,
+     "ok": true,
+     "seconds": 17.4,
+     "error": null,
+     "true": 39,
+     "found": 32,
+     "matched": 28,
+     "f1": 0.7887323943661971
+    },
+    {
+     "seed": 104,
+     "ok": true,
+     "seconds": 16.6,
+     "error": null,
+     "true": 274,
+     "found": 292,
+     "matched": 266,
+     "f1": 0.9399293286219081
+    },
+    {
+     "seed": 105,
+     "ok": true,
+     "seconds": 16.7,
+     "error": null,
+     "true": 36,
+     "found": 25,
+     "matched": 21,
+     "f1": 0.6885245901639344
+    }
+   ]
+  }
+ }
+}

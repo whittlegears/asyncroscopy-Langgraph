@@ -1,0 +1,29 @@
+/private/tmp/claude-501/s/449144525865/scratchpad/challenge/MLM3_Challenges/mlm3/skills.py:134: DeprecationWarning: The function 'unblank' is deprecated and will be removed in version 1.21
+  m.vacuum.column_valves.open(); m.optics.unblank()
+tem_autofocus        seed 100  ok    12.2 s  {"defocus_nm": -4.393298618993753}
+tem_autofocus        seed 101  ok    12.6 s  {"defocus_nm": -6.096593657929187}
+tem_autofocus        seed 102  ok    12.5 s  {"defocus_nm": -3.751010430593076}
+tem_autofocus        seed 103  ok    12.8 s  {"defocus_nm": 0.996390944649568}
+tem_autofocus        seed 104  ok    12.4 s  {"defocus_nm": -2.0308258109298967}
+eucentric_height     seed 100  ok    16.2 s  {"start_um": 9.924679435766302, "end_um": -0.002484665509497219}
+eucentric_height     seed 101  ok    16.3 s  {"start_um": 5.718892738432624, "end_um": -0.009760721627135815}
+eucentric_height     seed 102  ok    17.4 s  {"start_um": 6.52231060329359, "end_um": 0.013538125005010393}
+eucentric_height     seed 103  ok    16.5 s  {"start_um": -6.417131621553563, "end_um": -7.040126062740626e-05}
+eucentric_height     seed 104  ok    16.1 s  {"start_um": 5.493814231851139, "end_um": -0.007481570385422742}
+center_c2_aperture   seed 100  ok    15.4 s  {"start": 0.3423413100163448, "end": 2.019287897505511e-05}
+center_c2_aperture   seed 101  ok    13.9 s  {"start": 0.3443399111717008, "end": 2.1586950122507285e-05}
+center_c2_aperture   seed 102  ok    14.1 s  {"start": 0.3938776316633447, "end": 0.00017942449214497185}
+center_c2_aperture   seed 103  ok    14.6 s  {"start": 0.250691745739896, "end": 0.00012550140526264886}
+center_c2_aperture   seed 104  ok    14.1 s  {"start": 0.38829193304758547, "end": 1.919443236610944e-05}
+find_particles       seed 100  ok    18.6 s  {"true": 275, "found": 281, "matched": 265, "f1": 0.9532374100719425}
+find_particles       seed 101  ok    17.6 s  {"true": 194, "found": 212, "matched": 181, "f1": 0.8916256157635467}
+find_particles       seed 102  ok    19.7 s  {"true": 284, "found": 301, "matched": 272, "f1": 0.9299145299145299}
+find_particles       seed 103  ok    23.1 s  {"true": 39, "found": 31, "matched": 26, "f1": 0.7428571428571428}
+find_particles       seed 104  ok    19.0 s  {"true": 274, "found": 291, "matched": 266, "f1": 0.9415929203539823}
+raster_count         seed 100  ok    38.4 s  {"true": 233, "count": 237, "relative_error": 0.017167381974248927}
+raster_count         seed 101  ok    20.7 s  {"true": 242, "count": 242, "relative_error": 0.0}
+raster_count         seed 102  ok    28.8 s  {"true": 224, "count": 222, "relative_error": 0.008928571428571428}
+raster_count         seed 103  ok    19.0 s  {"true": 194, "count": 209, "relative_error": 0.07731958762886598}
+raster_count         seed 104  ok    16.4 s  {"true": 225, "count": 232, "relative_error": 0.03111111111111111}
+
+score 0.945

@@ -1,0 +1,9 @@
+find_particles       seed 101  ok    17.4 s  {"true": 194, "found": 214, "matched": 181, "f1": 0.8872549019607844}
+find_particles       seed 102  ok    17.3 s  {"true": 284, "found": 301, "matched": 271, "f1": 0.9264957264957264}
+find_particles       seed 103  ok    17.4 s  {"true": 39, "found": 32, "matched": 28, "f1": 0.7887323943661971}
+find_particles       seed 104  ok    16.6 s  {"true": 274, "found": 292, "matched": 266, "f1": 0.9399293286219081}
+find_particles       seed 105  ok    16.7 s  {"true": 36, "found": 25, "matched": 21, "f1": 0.6885245901639344}
+
+score 0.189
+/private/tmp/claude-501/s/449144525865/scratchpad/challenge/MLM3_Challenges/mlm3/skills.py:134: DeprecationWarning: The function 'unblank' is deprecated and will be removed in version 1.21
+  m.vacuum.column_valves.open(); m.optics.unblank()

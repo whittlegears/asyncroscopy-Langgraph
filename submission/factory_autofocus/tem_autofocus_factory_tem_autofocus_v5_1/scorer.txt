@@ -1,0 +1,9 @@
+tem_autofocus        seed 1  ok    12.2 s  {"defocus_nm": -7.019191205632}
+tem_autofocus        seed 2  ok    12.1 s  {"defocus_nm": -1.7716920887201866}
+tem_autofocus        seed 3  ok    12.1 s  {"defocus_nm": 1.5833476935466397}
+tem_autofocus        seed 4  ok    12.4 s  {"defocus_nm": -7.7828509997589865}
+tem_autofocus        seed 5  ok    12.0 s  {"defocus_nm": -8.77001220099121}
+
+score 0.192
+/private/tmp/claude-501/s/449144525865/scratchpad/challenge/MLM3_Challenges/mlm3/skills.py:134: DeprecationWarning: The function 'unblank' is deprecated and will be removed in version 1.21
+  m.vacuum.column_valves.open(); m.optics.unblank()

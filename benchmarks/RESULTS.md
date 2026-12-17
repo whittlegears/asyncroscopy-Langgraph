@@ -2,6 +2,8 @@
 
 All runs used simulators. No real microscope was used.
 
+**17 December:** all five task workflows are now built by the factory (see `submission/SUMMARY.md` and `submission/results/factory_skills_seeds100-104.log`). find_particles now passes: it lines the STEM scan up against a TEM camera image with the new step `view_offset` (Aidan Swanger's method), which fixes the position error explained below. The team-wired workflows measured below keep their methods under new names: `tem_autofocus_two_axes`, `eucentric_height_two_stage`, `raster_count_tiled`, `find_particles_single_scan` and `center_c2_by_diffraction`.
+
 ## Exported skill files on the EDMORE twin
 
 `workflow_server export skills` writes one standalone file per task. The organisers' scorer (`python -m mlm3.skills`) ran those files directly, with no adapter, on seeds the files were never tuned on.
