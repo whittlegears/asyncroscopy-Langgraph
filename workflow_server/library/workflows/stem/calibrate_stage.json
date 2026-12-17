@@ -41,6 +41,12 @@
    "default": 8.0,
    "min": 1,
    "max": 100
+  },
+  "must_match": {
+   "type": "boolean",
+   "unit": "",
+   "doc": "stop with an error when the images do not match; false ends without a result and matched false",
+   "default": true
   }
  },
  "nodes": {
@@ -94,7 +100,7 @@
   "clear": {
    "step": "check",
    "with": {
-    "ok": "{min(shift_x.quality, shift_y.quality) >= inputs.least_quality}",
+    "ok": "{not inputs.must_match or min(shift_x.quality, shift_y.quality) >= inputs.least_quality}",
     "message": "the picture after a move does not match the one before; use a smaller move, a longer dwell time or an area with more detail"
    }
   },
@@ -150,20 +156,23 @@
    "shift_y",
    "clear"
   ],
-  [
-   "clear",
-   "learn"
-  ],
+  {
+   "from": "clear",
+   "when": "min(shift_x.quality, shift_y.quality) >= inputs.least_quality",
+   "to": "learn",
+   "otherwise": "end"
+  },
   [
    "learn",
    "end"
   ]
  ],
  "outputs": {
-  "matrix": "{learn.matrix}",
-  "turn": "{learn.turn}",
-  "scale": "{learn.scale}",
-  "quality": "{min(shift_x.quality, shift_y.quality)}"
+  "matrix": "{first(learn.matrix, none)}",
+  "turn": "{first(learn.turn, none)}",
+  "scale": "{first(learn.scale, none)}",
+  "quality": "{min(shift_x.quality, shift_y.quality)}",
+  "matched": "{min(shift_x.quality, shift_y.quality) >= inputs.least_quality}"
  },
  "restore": [
   "stage.move",

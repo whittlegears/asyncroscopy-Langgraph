@@ -134,7 +134,8 @@
    "workflow": "calibrate_stage",
    "with": {
     "move_m": "{inputs.fov_m / 5}",
-    "fov_m": "{inputs.fov_m}"
+    "fov_m": "{inputs.fov_m}",
+    "must_match": false
    }
   },
   "aim": {
@@ -149,8 +150,8 @@
   "move": {
    "act": "stage.move",
    "with": {
-    "x_m": "{first(here.x_m + (aim.x_m - place.x_m) / first(learn.scale, inputs.scale), centre.value[0] + (aim.x_m - centre.value[0]) / first(learn.scale, inputs.scale))}",
-    "y_m": "{first(here.y_m + (aim.y_m - place.y_m) / first(learn.scale, inputs.scale), centre.value[1] + (aim.y_m - centre.value[1]) / first(learn.scale, inputs.scale))}"
+    "x_m": "{first(here.x_m + (aim.x_m - place.x_m) / first(learn.scale if learn.matched else inputs.scale, inputs.scale), centre.value[0] + (aim.x_m - centre.value[0]) / first(learn.scale if learn.matched else inputs.scale, inputs.scale))}",
+    "y_m": "{first(here.y_m + (aim.y_m - place.y_m) / first(learn.scale if learn.matched else inputs.scale, inputs.scale), centre.value[1] + (aim.y_m - centre.value[1]) / first(learn.scale if learn.matched else inputs.scale, inputs.scale))}"
    }
   },
   "here": {
@@ -175,7 +176,7 @@
     "pixel_m": "{scan.pixel_m}",
     "x_m": "{aim.x_m}",
     "y_m": "{aim.y_m}",
-    "turn": "{first(learn.turn, inputs.turn)}"
+    "turn": "{first(learn.turn if learn.matched else inputs.turn, inputs.turn)}"
    },
    "collect": true
   },
@@ -282,9 +283,10 @@
   "tiles": "{tiles.value}",
   "count": "{visits.tile}",
   "missed": "{misses.count}",
-  "turn": "{first(learn.turn, inputs.turn)}",
-  "scale": "{first(learn.scale, inputs.scale)}",
-  "centre": "{centre.value}"
+  "turn": "{first(learn.turn if learn.matched else inputs.turn, inputs.turn)}",
+  "scale": "{first(learn.scale if learn.matched else inputs.scale, inputs.scale)}",
+  "centre": "{centre.value}",
+  "calibrated": "{first(learn.matched, false)}"
  },
  "restore": [
   "stage.move",

@@ -106,7 +106,7 @@
    "step": "check",
    "with": {
     "ok": "{(2 * inputs.half_m + 3 * inputs.largest_m) / inputs.size <= inputs.smallest_m / 2.5}",
-    "message": "one pixel would be too large for the smallest particles; use a larger size or a smaller half_m"
+    "message": "{'one pixel would be too large for the smallest particles. At size ' + str(inputs.size) + ', half_m must be at most ' + str(round((inputs.size * inputs.smallest_m / 2.5 - 3 * inputs.largest_m) / 2 * 1e9)) + ' nm; at size 4096 it may be ' + str(round((4096 * inputs.smallest_m / 2.5 - 3 * inputs.largest_m) / 2 * 1e9)) + ' nm. At 0 nm or less, one scan cannot hold this range of sizes; make largest_m smaller'}"
    }
   },
   "lit": {

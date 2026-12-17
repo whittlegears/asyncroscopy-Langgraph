@@ -4,7 +4,7 @@ To learn how picture directions and distances relate to the stage, before moving
 ## Settings
 - `move_m` should be a tenth to a quarter of the field.
 - It calibrates STEM scans. The TEM camera has another rotation, so do not use the result for camera images.
-- `least_quality` refuses images that do not match.
+- `least_quality` refuses images that do not match. With `must_match` false it ends with `matched` false and no `turn`, in place of an error.
 
 ## Pitfalls
 - Every stage move has its own error, often 10 percent. The directions in `turn` are good to a fraction of a degree, but `scale` is only as good as two moves.

@@ -21,6 +21,7 @@ functions = {
     "sum": sum,
     "int": int,
     "float": float,
+    "str": str,
     "sqrt": math.sqrt,
     "sin": math.sin,
     "cos": math.cos,

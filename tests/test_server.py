@@ -130,8 +130,11 @@ def test_a_stop_ends_a_run_and_puts_settings_back(bench):
     assert started["state"] == "running" and started["progress"]["tool_calls"] and started["at_node"]
     listed = bench.call("list_runs")["runs"][0]
     assert listed["run_id"] == started["run_id"] and listed["state"] == "running"
+    saved = bench.library.run_record(started["run_id"])
+    assert saved["status"] == "running" and saved["workflow"] == "contrast_sweep"
     ended = bench.call("stop_workflow", run_id=started["run_id"])
     assert ended["state"] == "stopped" and ended["seconds"] < 3
+    assert ended["outputs"].startswith("none") and "give no result" in ended["next"]
     assert scope.state["optics.focus"]["defocus_m"] == before
     assert bench.library.run_record(started["run_id"])["status"] == "stopped"
     assert (
@@ -249,3 +252,17 @@ def test_writing_works_without_a_microscope(library, sweep):
 def test_only_this_computer_may_connect(host):
     with pytest.raises(ValueError, match="no login"):
         from_raw({"mcp": {"http_host": host}})
+
+
+def test_a_run_the_server_lost_in_a_restart_is_marked_failed(tmp_path):
+    library = Library(tmp_path / "library.db", seed=False)
+    started = time.time() - 700
+    record = {"run_id": "lost", "workflow": "w", "hash": "h", "backend": "bench", "inputs": {}, "outputs": {}}
+    library.save_run({**record, "status": "running", "error": "", "started": started})
+    library.save_progress("lost", [{"node": "scan"}], 30.0)
+    library.end_lost_runs(600)
+    lost = library.run_record("lost")
+    assert lost["status"] == "failed" and "server stopped" in lost["error"] and lost["trace"] == [{"node": "scan"}]
+    library.save_run({**record, "run_id": "going", "status": "running", "error": "", "started": time.time()})
+    library.end_lost_runs(600)
+    assert library.run_record("going")["status"] == "running"
