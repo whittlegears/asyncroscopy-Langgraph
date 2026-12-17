@@ -735,9 +735,20 @@ class Workflow(Entry):
                 bad += self._read_problems(name, first)
                 early = at in reach(FIRST, links, without=name) or (name == at and not after)
                 if early and not inside_first:
-                    read = f"{name}.{first}" if first else name
-                    bad.append(f"{name} may not have run yet; use first({read}, another value)")
+                    bad.append(self._early_read(name, first, at, links))
         return [f"{where}: {problem}" for problem in bad]
+
+    @staticmethod
+    def _early_read(name: str, output: str | None, at: str, links: list[Link]) -> str:
+        """The fix for a read of a node that may not have run: the order when it never runs first, else first()."""
+        if at not in reach(name, links):
+            return (
+                f"{name} runs after {at}, so it has no output yet. Give the run order as edges, from start to end, "
+                f'with {name} before {at}, such as ["{name}", "{at}"]. The order of nodes can be lost on the way '
+                "to the server; edges keep it"
+            )
+        read = f"{name}.{output}" if output else name
+        return f"{name} may not have run yet; use first({read}, another value)"
 
     def _read_problems(self, name: str, output: str | None) -> list[str]:
         """The problem when node name has no such output."""

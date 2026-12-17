@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..core.walk_workflow import same_spec
 from ..export.challenge import Task
 from ..export.export import assemble
 from ..library.library import Library, Verdict
@@ -323,11 +324,11 @@ def changes(before: dict[str, Any] | None, after: dict[str, Any] | None) -> str:
         return "No candidate saved."
     if not before:
         return "Draft saved. Scientific outcome pending."
-    if before == after:
+    if same_spec(before, after):
         return "No changes to the saved graph."
 
     def lines(spec: dict[str, Any]) -> list[str]:
-        return json.dumps(spec, sort_keys=True, indent=2).splitlines()
+        return json.dumps(spec, indent=2).splitlines()
 
     return "\n".join(difflib.unified_diff(lines(before), lines(after), "initial", "repair", lineterm=""))
 

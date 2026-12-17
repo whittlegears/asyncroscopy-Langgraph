@@ -323,7 +323,7 @@ def assemble(task: Task, library: Library | None = None, workflow_name: str = ""
     chunks = [file_header(task, boundary.workflow, workflow_hash, sources), "\n".join(imports)]
     chunks += [f"# ---- workflow_server/{part.name}.py ----\n\n{part.body}" for part in parts]
     chunks.append(
-        f"# ---- the workflow ----\n\nWORKFLOW = {boundary.workflow!r}\nWORKFLOWS = json.loads({json.dumps(specs, sort_keys=True)!r})"
+        f"# ---- the workflow ----\n\nWORKFLOW = {boundary.workflow!r}\nWORKFLOWS = json.loads({json.dumps(specs)!r})"
     )
     chunks.append(f"# ---- workflow_server/challenge.py ----\n\n{edges}")
     chunks.append(f"SKILL = {skill!r}\n\n\n" + run_function(boundary, particle, paired))

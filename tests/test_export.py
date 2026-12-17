@@ -315,3 +315,31 @@ def test_any_workflow_that_uses_a_particle_step_exports_the_particle_modules() -
     plain = {"w": {"nodes": {"sum": {"step": "calculate", "with": {"value": 1}}}}}
     moved = {"w": {"nodes": {"move": {"step": "movement_factor", "with": {}}}}}
     assert not uses_particle_modules(plain) and uses_particle_modules(moved)
+
+
+def test_a_skill_file_runs_the_nodes_in_the_listed_order(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The listed order fills in the edges an author leaves out, so the export must keep it. Sorted node names put
+    'answer' first here, before the read it needs."""
+    install(monkeypatch)
+    library = workbench()
+    library.create(
+        {
+            "name": "agent_tem_autofocus",
+            "description": "Read the focus, then report it.",
+            "nodes": {
+                "zoom": {"act": "optics.magnification", "with": {"magnification": 46000}},
+                "focus": {"read": "optics.focus"},
+                "answer": {"step": "calculate", "with": {"value": "{focus.defocus_m}"}},
+            },
+            "edges": [["zoom", "focus"], ["focus", "answer"]],
+            "outputs": {"defocus_m": "{answer.value}"},
+        }
+    )
+    text, _ = assemble(Task.TEM_AUTOFOCUS, library, "agent_tem_autofocus")
+    library.close()
+    path = tmp_path / "tem_autofocus.py"
+    path.write_text(text, encoding="utf-8")
+    skill = load(path)
+    got = skill.run(FakeMicroscope(3))
+    assert "defocus_m" in got["outputs"], got
+    assert list(skill.WORKFLOWS["agent_tem_autofocus"]["nodes"]) == ["zoom", "focus", "answer"]

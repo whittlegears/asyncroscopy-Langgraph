@@ -61,7 +61,7 @@ def test_create_gives_everything_the_agent_needs(library, sweep):
         and made["version"] == 1
         and len(made["hash"]) == 64
         and "focus" in made["mermaid"]
-        and "run_workflow" in made["next"]
+        and "test_workflow" in made["next"]
     )
     row = library.latest("contrast_sweep")
     assert (row["author"], row["request"], row["guide"]) == (

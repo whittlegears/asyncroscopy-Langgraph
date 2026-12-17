@@ -101,6 +101,11 @@ def in_order(spec: Spec) -> list:
     return filled
 
 
+def same_spec(old: Spec, new: Spec) -> bool:
+    """Whether two specs are the same workflow. Dict equality misses the node order, which sets the run order."""
+    return old == new and list(old.get("nodes") or {}) == list(new.get("nodes") or {})
+
+
 def edge_condition(edge: Edge) -> str | None:
     """The condition of edge without its braces, or None."""
     return edge["when"][1:-1] if is_expression(edge["when"]) else edge["when"]
