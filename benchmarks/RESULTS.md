@@ -2,6 +2,10 @@
 
 All runs used simulators. No real microscope was used.
 
+## 17 December: four skills written by the factory
+
+Gemma 4 31B wrote tem_autofocus, eucentric_height, center_c2_aperture and raster_count in `benchmarks/factory.py` with every workflow from a person hidden (`--from-scratch --only-roles-and-steps`). It worked from the step-by-step requests in `benchmarks/requests_tasks.json`. Each workflow passed development seeds 1 to 5 and holdout seeds 101 to 105 with no edits. The organisers' scorer on seeds 100 to 104 gave tem_autofocus 0.960, eucentric_height 0.948, center_c2_aperture 0.954 and raster_count 0.924. The C2 workflow measures how far the lit disc moves on each side of crossover, with the new step `disc_centre`. This is the method of Darel-Pates' skill. The run logs are on branch feat/c2-disc-walk under `submission/`. The workflows that people wrote keep their methods under new names: `tem_autofocus_two_axes`, `eucentric_height_two_stage`, `center_c2_by_diffraction` and `raster_count_tiled`.
+
 ## 17 December: all five skills pass
 
 find_particles now uses Aidan Swanger's workflow from pycroscopy/asyncroscopy-Langgraph#7. The organisers' scorer ran `skills/` from commit c0f526d on a fresh twin, on seeds 100 to 104. All 25 runs passed. The score was 0.940.

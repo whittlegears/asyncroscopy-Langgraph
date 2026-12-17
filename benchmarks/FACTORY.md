@@ -25,7 +25,9 @@ The delivered files use no LLM, no network and no `twin.*` call.
 
 The five shipped skills on a fresh twin, seeds 100 to 104: **25 of 25 passed**, score 0.940 at commit c0f526d, 0.952 at 020e4f3 and 0.956 at d1b6c91. find_particles is Aidan Swanger's (pycroscopy/asyncroscopy-Langgraph#7), with F1 0.79 to 0.95.
 
-People wrote those five workflows, and the factory checked them. A model wrote none of them from an empty library. We tested that with gpt-4.1-mini, 10 trials per task, with no workflows, no hints and no help:
+Since 17 December the model writes four of the five shipped workflows: tem_autofocus, eucentric_height, center_c2_aperture and raster_count. Gemma 4 31B wired each one in `benchmarks/factory.py --from-scratch --only-roles-and-steps`, which hides every workflow that a person wrote. The model could use only roles and steps. Each request in `benchmarks/requests_tasks.json` gives the method step by step, so the model wired the graph but did not find the method. Each workflow passed development seeds 1 to 5 and holdout seeds 101 to 105, and nobody edited it. On seeds 100 to 104 the scores were 0.960 (autofocus), 0.948 (height), 0.954 (C2) and 0.924 (raster count). The workflows that people wrote stay in the library as `tem_autofocus_two_axes`, `eucentric_height_two_stage`, `center_c2_by_diffraction` and `raster_count_tiled`. They are not proven under those names. People still write find_particles.
+
+Without the method in the request, a model wrote none of the five from an empty library. We tested that with gpt-4.1-mini, 10 trials per task, with no workflows, no hints and no help:
 
 | Task | Before the draft checks | After the draft checks | After, with 6 rounds |
 |---|---|---|---|

@@ -1,0 +1,207 @@
+{
+ "name": "eucentric_height_two_stage",
+ "description": "Move the stage to the eucentric height. It sets the objective to its zero defocus and then focuses with the stage height.",
+ "inputs": {
+  "magnification": {
+   "type": "number",
+   "unit": "x",
+   "doc": "magnification for measuring",
+   "default": 46000,
+   "min": 2000,
+   "max": 1000000.0
+  },
+  "tolerance_m": {
+   "type": "number",
+   "unit": "m",
+   "doc": "stop when the last correction is smaller than this",
+   "default": 2e-07,
+   "min": 1e-08,
+   "max": 1e-05
+  }
+ },
+ "nodes": {
+  "zero": {
+   "act": "optics.focus",
+   "with": {
+    "defocus_m": 0.0
+   }
+  },
+  "zoom": {
+   "act": "optics.magnification",
+   "with": {
+    "magnification": "{inputs.magnification / (1 + visits.zoom)}"
+   }
+  },
+  "light": {
+   "workflow": "light_field",
+   "with": {}
+  },
+  "far": {
+   "workflow": "measure_defocus",
+   "with": {
+    "tilt_rad": 0.001,
+    "exposure_s": "{light.exposure_s}",
+    "offset_m": "{1e-5 * 1.6 ** visits.far}",
+    "strict": false
+   }
+  },
+  "found": {
+   "step": "check",
+   "with": {
+    "ok": "{far.trusted}",
+    "message": "no height could be measured in three tries; move to an area with specimen"
+   }
+  },
+  "before": {
+   "read": "stage.move"
+  },
+  "first_move": {
+   "act": "stage.move",
+   "with": {
+    "z_m": "{before.z_m - far.defocus_m}"
+   }
+  },
+  "zoom_back": {
+   "act": "optics.magnification",
+   "with": {
+    "magnification": "{inputs.magnification}"
+   }
+  },
+  "light_again": {
+   "workflow": "light_field",
+   "with": {}
+  },
+  "close": {
+   "workflow": "measure_defocus",
+   "with": {
+    "tilt_rad": 0.003,
+    "exposure_s": "{light_again.exposure_s}",
+    "offset_m": "{8e-6 * first(wider.value, 1)}",
+    "strict": false
+   }
+  },
+  "wider": {
+   "step": "calculate",
+   "with": {
+    "value": "{1.6 * first(wider.value, 1)}"
+   }
+  },
+  "seen": {
+   "step": "check",
+   "with": {
+    "ok": "{close.trusted}",
+    "message": "the height was lost after the first move; move to an area with more detail"
+   }
+  },
+  "now": {
+   "read": "stage.move"
+  },
+  "sign": {
+   "step": "check",
+   "with": {
+    "ok": "{abs(close.defocus_m) < max(4e-6, 0.5 * abs(far.defocus_m))}",
+    "message": "moving the stage did not bring the specimen closer to focus; the stage height may have the other sign on this microscope"
+   }
+  },
+  "move": {
+   "act": "stage.move",
+   "with": {
+    "z_m": "{now.z_m - close.defocus_m}"
+   }
+  },
+  "final": {
+   "read": "stage.move"
+  }
+ },
+ "edges": [
+  [
+   "start",
+   "zero"
+  ],
+  [
+   "zero",
+   "zoom"
+  ],
+  [
+   "zoom",
+   "light"
+  ],
+  [
+   "light",
+   "far"
+  ],
+  {
+   "from": "far",
+   "when": "far.trusted or visits.far >= 3",
+   "to": "found",
+   "otherwise": "zoom",
+   "max_visits": 3
+  },
+  [
+   "found",
+   "before"
+  ],
+  [
+   "before",
+   "first_move"
+  ],
+  [
+   "first_move",
+   "zoom_back"
+  ],
+  [
+   "zoom_back",
+   "light_again"
+  ],
+  [
+   "light_again",
+   "close"
+  ],
+  {
+   "from": "close",
+   "when": "close.trusted or visits.wider >= 2",
+   "to": "seen",
+   "otherwise": "wider",
+   "max_visits": 8
+  },
+  [
+   "wider",
+   "close"
+  ],
+  [
+   "seen",
+   "now"
+  ],
+  [
+   "now",
+   "sign"
+  ],
+  [
+   "sign",
+   "move"
+  ],
+  {
+   "from": "move",
+   "when": "abs(close.defocus_m) < inputs.tolerance_m",
+   "to": "final",
+   "otherwise": "close",
+   "max_visits": 4
+  },
+  [
+   "final",
+   "end"
+  ]
+ ],
+ "outputs": {
+  "z_m": "{final.z_m}",
+  "moved_m": "{final.z_m - before.z_m}",
+  "last_correction_m": "{close.defocus_m}",
+  "quality": "{close.quality}"
+ },
+ "restore": [
+  "optics.magnification",
+  "optics.intensity",
+  "optics.beam_tilt"
+ ],
+ "max_seconds": 300
+}

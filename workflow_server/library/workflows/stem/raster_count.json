@@ -1,266 +1,116 @@
 {
- "name": "raster_count",
- "description": "Count the particles in a rectangle of the specimen, with as many STEM tiles as it needs. Each particle counts once, by its position. Use it for number densities.",
- "inputs": {
-  "x_m": {
-   "type": "number",
-   "unit": "m",
-   "doc": "stage x of the centre",
-   "min": -0.002,
-   "max": 0.002
+  "name": "raster_count",
+  "description": "Counts particles in a 2x2um rectangle.",
+  "nodes": {
+    "fov": {
+      "with": {
+        "value": "{max(inputs.width_m, inputs.height_m) * 1.04 + 9e-8}"
+      },
+      "step": "calculate"
+    },
+    "move": {
+      "with": {
+        "x_m": "{inputs.x_m}",
+        "y_m": "{inputs.y_m}"
+      },
+      "act": "stage.move"
+    },
+    "blank": {
+      "act": "beam.blank",
+      "with": {
+        "blanked": false
+      }
+    },
+    "pos": {
+      "read": "stage.move"
+    },
+    "parts": {
+      "with": {
+        "image": "{scan.image}",
+        "largest_m": 3e-08,
+        "pixel_m": "{scan.pixel_m}",
+        "smallest_m": 3e-09
+      },
+      "step": "size_particles"
+    },
+    "inside": {
+      "with": {
+        "ranges": {
+          "x_m": [
+            "{inputs.x_m - pos.x_m - inputs.width_m / 2}",
+            "{inputs.x_m - pos.x_m + inputs.width_m / 2}"
+          ],
+          "y_m": [
+            "{inputs.y_m - pos.y_m - inputs.height_m / 2}",
+            "{inputs.y_m - pos.y_m + inputs.height_m / 2}"
+          ]
+        },
+        "found": "{parts.found}"
+      },
+      "step": "keep"
+    },
+    "scan": {
+      "act": "acquire.scan",
+      "with": {
+        "size": 2048,
+        "fov_m": "{fov.value}",
+        "dwell_s": 2e-06
+      }
+    }
   },
-  "y_m": {
-   "type": "number",
-   "unit": "m",
-   "doc": "stage y of the centre",
-   "min": -0.002,
-   "max": 0.002
-  },
-  "width_m": {
-   "type": "number",
-   "unit": "m",
-   "doc": "width of the rectangle",
-   "min": 1e-09,
-   "max": 0.001
-  },
-  "height_m": {
-   "type": "number",
-   "unit": "m",
-   "doc": "height of the rectangle",
-   "min": 1e-09,
-   "max": 0.001
-  },
-  "smallest_m": {
-   "type": "number",
-   "unit": "m",
-   "doc": "smallest diameter to count",
-   "default": 3e-09,
-   "min": 1e-10,
-   "max": 1e-05
-  },
-  "largest_m": {
-   "type": "number",
-   "unit": "m",
-   "doc": "largest diameter to count",
-   "default": 3e-08,
-   "min": 1e-10,
-   "max": 1e-05
-  },
-  "fov_m": {
-   "type": "number",
-   "unit": "m",
-   "doc": "widest tile; keep a pixel below half the smallest diameter",
-   "default": 3e-06,
-   "min": 1e-09,
-   "max": 0.001
-  },
-  "size": {
-   "type": "integer",
-   "unit": "px",
-   "doc": "scan width and height",
-   "default": 2048,
-   "min": 256,
-   "max": 4096
-  },
-  "dwell_s": {
-   "type": "number",
-   "unit": "s",
-   "doc": "time per scan point",
-   "default": 2e-06,
-   "min": 5e-08,
-   "max": 0.001
-  },
-  "detector": {
-   "type": "string",
-   "unit": "",
-   "doc": "scan detector, empty for the usual one",
-   "default": ""
-  },
-  "strength": {
-   "type": "number",
-   "unit": "",
-   "doc": "how many noise levels a particle must stand out",
-   "default": 5.0,
-   "min": 1,
-   "max": 50
-  },
-  "turn": {
-   "type": "list",
-   "unit": "",
-   "doc": "2 by 2; picture offset times this is the offset along the stage axes. Take it from calibrate_stage. The default is a scan that is parallel to the stage axes",
-   "default": [
+  "edges": [
     [
-     1.0,
-     0.0
+      "start",
+      "blank"
     ],
     [
-     0.0,
-     1.0
+      "blank",
+      "move"
+    ],
+    [
+      "move",
+      "pos"
+    ],
+    [
+      "pos",
+      "fov"
+    ],
+    [
+      "fov",
+      "scan"
+    ],
+    [
+      "scan",
+      "parts"
+    ],
+    [
+      "parts",
+      "inside"
+    ],
+    [
+      "inside",
+      "end"
     ]
-   ]
-  }
- },
- "nodes": {
-  "fov": {
-   "step": "calculate",
-   "with": {
-    "value": "{min(inputs.fov_m, max(inputs.width_m, inputs.height_m) * 1.04 + 3 * inputs.largest_m)}"
-   }
-  },
-  "fine": {
-   "step": "check",
-   "with": {
-    "ok": "{fov.value / inputs.size <= inputs.smallest_m / 2}",
-    "message": "one pixel would be too large for the smallest particles; use a smaller fov_m or a larger size"
-   }
-  },
-  "map": {
-   "workflow": "map_region",
-   "with": {
-    "x_m": "{inputs.x_m}",
-    "y_m": "{inputs.y_m}",
-    "width_m": "{inputs.width_m}",
-    "height_m": "{inputs.height_m}",
-    "fov_m": "{fov.value}",
-    "size": "{inputs.size}",
-    "dwell_s": "{inputs.dwell_s}",
-    "detector": "{inputs.detector}",
-    "turn": "{inputs.turn}"
-   }
-  },
-  "placed": {
-   "step": "keep",
-   "with": {
-    "found": "{map.tiles}",
-    "ranges": {
-     "quality": [
-      0.01,
-      1.01
-     ]
+  ],
+  "inputs": {
+    "width_m": {
+      "type": "number"
+    },
+    "height_m": {
+      "type": "number"
+    },
+    "x_m": {
+      "type": "number"
+    },
+    "y_m": {
+      "type": "number"
     }
-   }
   },
-  "measure": {
-   "step": "size_particles",
-   "with": {
-    "image": "{placed.found[visits.measure].image}",
-    "pixel_m": "{placed.found[visits.measure].pixel_m}",
-    "smallest_m": "{inputs.smallest_m}",
-    "largest_m": "{inputs.largest_m}",
-    "strength": "{inputs.strength}"
-   },
-   "collect": true
-  },
-  "lists": {
-   "step": "column",
-   "with": {
-    "rows": "{measure.all}",
-    "name": "found"
-   }
-  },
-  "where": {
-   "step": "calculate",
-   "with": {
-    "value": [
-     "{placed.found[visits.where].x_m}",
-     "{placed.found[visits.where].y_m}"
-    ]
-   },
-   "collect": true
-  },
-  "centres": {
-   "step": "column",
-   "with": {
-    "rows": "{where.all}",
-    "name": "value"
-   }
-  },
-  "place": {
-   "step": "to_stage",
-   "with": {
-    "tiles": "{lists.value}",
-    "centres": "{centres.value}",
-    "matrix": "{map.turn}",
-    "merge_m": "{0 if placed.count == 1 else 1.5 * inputs.smallest_m}"
-   }
-  },
-  "inside": {
-   "step": "keep",
-   "with": {
-    "found": "{place.found}",
-    "ranges": {
-     "size_m": [
-      "{inputs.smallest_m}",
-      "{inputs.largest_m}"
-     ],
-     "stage_x_m": [
-      "{inputs.x_m - inputs.width_m / 2}",
-      "{inputs.x_m + inputs.width_m / 2}"
-     ],
-     "stage_y_m": [
-      "{inputs.y_m - inputs.height_m / 2}",
-      "{inputs.y_m + inputs.height_m / 2}"
-     ]
-    }
-   }
+  "restore": [
+    "optics.fov",
+    "beam.blank"
+  ],
+  "outputs": {
+    "count": "{inside.count}"
   }
- },
- "edges": [
-  [
-   "start",
-   "fov"
-  ],
-  [
-   "fov",
-   "fine"
-  ],
-  [
-   "fine",
-   "map"
-  ],
-  [
-   "map",
-   "placed"
-  ],
-  [
-   "placed",
-   "measure"
-  ],
-  [
-   "measure",
-   "where"
-  ],
-  {
-   "from": "where",
-   "when": "visits.where < placed.count",
-   "to": "measure",
-   "otherwise": "lists",
-   "max_visits": 900
-  },
-  [
-   "lists",
-   "centres"
-  ],
-  [
-   "centres",
-   "place"
-  ],
-  [
-   "place",
-   "inside"
-  ],
-  [
-   "inside",
-   "end"
-  ]
- ],
- "outputs": {
-  "count": "{inside.count}",
-  "found": "{inside.found}",
-  "density_per_m2": "{inside.count / (inputs.width_m * inputs.height_m)}",
-  "tiles": "{map.count}",
-  "missed": "{map.missed}"
- },
- "restore": [],
- "max_seconds": 3600
 }

@@ -111,7 +111,7 @@ TASKS: dict[Task, TaskBoundary] = {
     ),
     Task.FIND_PARTICLES: TaskBoundary(
         "find_particles",
-        "Find the particles of a size and aspect range within 3 um of the start, from one STEM scan.",
+        "Find the particles of a size and aspect range within 3 um of the start, from a TEM camera image and one STEM scan.",
         find_particles_inputs,
         find_particles_result,
         {"size_nm": "[min, max] equivalent diameter in nm", "aspect": "[min, max] long axis over short axis"},

@@ -1,0 +1,195 @@
+{
+ "name": "tem_autofocus_two_axes",
+ "description": "Bring the objective to focus from up to about 10 um away, using beam tilt. It leaves magnification, beam and tilt as they were.",
+ "inputs": {
+  "magnification": {
+   "type": "number",
+   "unit": "x",
+   "doc": "magnification for measuring; it is lowered when there is too little detail",
+   "default": 46000,
+   "min": 2000,
+   "max": 1000000.0
+  },
+  "focus_limit_m": {
+   "type": "number",
+   "unit": "m",
+   "doc": "never set the objective further than this from zero",
+   "default": 3e-05,
+   "min": 1e-06,
+   "max": 0.003
+  },
+  "target_m": {
+   "type": "number",
+   "unit": "m",
+   "doc": "defocus to end at; 0 is in focus and negative is underfocus",
+   "default": 0.0,
+   "min": -5e-05,
+   "max": 5e-05
+  },
+  "tolerance_m": {
+   "type": "number",
+   "unit": "m",
+   "doc": "stop when the last correction is smaller than this",
+   "default": 4e-08,
+   "min": 1e-09,
+   "max": 1e-06
+  }
+ },
+ "nodes": {
+  "light": {
+   "workflow": "light_field",
+   "with": {}
+  },
+  "zoom": {
+   "act": "optics.magnification",
+   "with": {
+    "magnification": "{inputs.magnification / (1 + visits.zoom)}"
+   }
+  },
+  "coarse": {
+   "workflow": "measure_defocus",
+   "with": {
+    "tilt_rad": 0.003,
+    "exposure_s": "{light.exposure_s}",
+    "offset_m": "{8e-6 * 1.6 ** visits.coarse}",
+    "focus_limit_m": "{inputs.focus_limit_m}",
+    "strict": false
+   }
+  },
+  "found": {
+   "step": "check",
+   "with": {
+    "ok": "{coarse.trusted}",
+    "message": "no defocus could be measured in three tries; move to an area with specimen"
+   }
+  },
+  "dial": {
+   "read": "optics.focus"
+  },
+  "near": {
+   "act": "optics.focus",
+   "with": {
+    "defocus_m": "{dial.defocus_m - coarse.defocus_m}"
+   }
+  },
+  "along_x": {
+   "workflow": "measure_defocus",
+   "with": {
+    "tilt_rad": 0.006,
+    "exposure_s": "{light.exposure_s}",
+    "offset_m": 8e-06,
+    "focus_limit_m": "{inputs.focus_limit_m}"
+   }
+  },
+  "along_y": {
+   "workflow": "measure_defocus",
+   "with": {
+    "tilt_rad": 0.006,
+    "exposure_s": "{light.exposure_s}",
+    "offset_m": 8e-06,
+    "focus_limit_m": "{inputs.focus_limit_m}",
+    "direction_rad": "{pi / 2}"
+   }
+  },
+  "here": {
+   "read": "optics.focus"
+  },
+  "left": {
+   "step": "calculate",
+   "with": {
+    "value": "{(along_x.defocus_m + along_y.defocus_m) / 2}"
+   }
+  },
+  "settle": {
+   "act": "optics.focus",
+   "with": {
+    "defocus_m": "{here.defocus_m - left.value}"
+   }
+  },
+  "final": {
+   "read": "optics.focus"
+  },
+  "aim": {
+   "act": "optics.focus",
+   "with": {
+    "defocus_m": "{final.defocus_m + inputs.target_m}"
+   }
+  }
+ },
+ "edges": [
+  [
+   "start",
+   "zoom"
+  ],
+  [
+   "zoom",
+   "light"
+  ],
+  [
+   "light",
+   "coarse"
+  ],
+  {
+   "from": "coarse",
+   "when": "coarse.trusted or visits.coarse >= 3",
+   "to": "found",
+   "otherwise": "zoom",
+   "max_visits": 3
+  },
+  [
+   "found",
+   "dial"
+  ],
+  [
+   "dial",
+   "near"
+  ],
+  [
+   "near",
+   "along_x"
+  ],
+  [
+   "along_x",
+   "along_y"
+  ],
+  [
+   "along_y",
+   "here"
+  ],
+  [
+   "here",
+   "left"
+  ],
+  [
+   "left",
+   "settle"
+  ],
+  {
+   "from": "settle",
+   "when": "abs(left.value) < inputs.tolerance_m",
+   "to": "final",
+   "otherwise": "along_x",
+   "max_visits": 4
+  },
+  [
+   "final",
+   "aim"
+  ],
+  [
+   "aim",
+   "end"
+  ]
+ ],
+ "outputs": {
+  "focus_m": "{aim.used.defocus_m}",
+  "last_correction_m": "{left.value}",
+  "astigmatism_hint_m": "{(along_x.defocus_m - along_y.defocus_m) / 2}",
+  "quality": "{min(along_x.quality, along_y.quality)}"
+ },
+ "restore": [
+  "optics.magnification",
+  "optics.intensity",
+  "optics.beam_tilt"
+ ],
+ "max_seconds": 300
+}

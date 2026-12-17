@@ -1,16 +1,18 @@
 ## When to use
-After loading or moving far on the grid, before focusing, tilting or aligning. It sets the objective to zero defocus and then moves the stage height until the specimen is in focus.
+To set the stage height Z to the eucentric height when it is wrong by up to about 80 um. It moves the stage, not the lens, and leaves the objective focus at zero.
+
+Gemma 4 31B wired this workflow in the factory (`benchmarks/factory.py --from-scratch --only-roles-and-steps`) from the step-by-step brief in `benchmarks/requests_tasks.json`, with every workflow written by a person hidden from it. Candidate 5 passed development seeds 1-5 and holdout seeds 101-105 on the EDMORE twin; nobody edited the graph.
+
+## How it works
+With the objective focus at zero, a specimen that is too high or too low is out of focus by its height error. At 46000x the workflow measures that defocus from the picture shift between opposite beam tilts at focus -10 um and +10 um (`image_shift`, then `tilt_focus`), and moves the stage Z by minus the defocus. The first pass tilts by 1 mrad, because a large height error makes large shifts; the next three tilt by 3 mrad for precision.
 
 ## Settings
-- `magnification`: used for measuring only; the old value comes back at the end.
-- `tolerance_m`: the workflow repeats until the last correction is smaller than this.
+None. The magnification (46000x), tilts (1 then 3 mrad), focus offsets (10 um), image size (512) and exposure (0.2 s) are fixed in the graph, as the factory wrote them.
 
 ## Pitfalls
-- Zero on the focus dial must be the eucentric focus. Set that on the microscope first; the workflow cannot check it.
-- The objective stays at zero defocus afterwards.
-- It stops if moving the stage made the focus worse, which would mean that the height axis has the other sign.
-- Errors above about 90 um have not been tested. The search starts with a small tilt so that the picture does not leave the field.
-- After a large first move one picture pair can fall in focus, where there is no contrast. The workflow then measures again with a larger focus offset, up to three times.
+- It does not check the quality of the image match. On a grid bar or an empty hole the move can be wrong; `eucentric_height_two_stage` checks quality and that each move brings the specimen closer.
+- It assumes that a positive stage Z change lowers the defocus by the same amount, as on the twin. Check the sign on a new microscope with one small move first.
+- It sets the C2 intensity to 0.7, the twin's value for a lit field.
 
 ## Verification
-`last_correction_m` is the error that the last measurement found, and it has been corrected. `moved_m` is the whole height change.
+`final_defocus` is the height error that the last measurement found before its correction. A second run should move the stage by less than 0.5 um.

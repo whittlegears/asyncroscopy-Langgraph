@@ -17,6 +17,7 @@ names = [
     "map_region",
     "particle_spectra",
     "raster_count",
+    "raster_count_tiled",
     "spectrum_at_best_region",
     "spectrum_at_point",
     "spectrum_on_feature",
@@ -176,7 +177,7 @@ def test_a_count_over_several_tiles_counts_each_particle_once(shipped):
     spots = scattered(400, 2.2e-6)
     scope = WanderingScope(spots, scales=(1.0,))
     scope.angle = 0.0
-    record = shipped.workflow("raster_count").run(
+    record = shipped.workflow("raster_count_tiled").run(
         scope,
         {
             "x_m": 0.0,
@@ -417,3 +418,4 @@ def test_tem_survey_recovers_rotation_and_centre():
     assert shift == pytest.approx([-34e-9, -48e-9], abs=2e-9)
     with pytest.raises(ValueError, match="Unreliable TEM/STEM"):
         align_survey(np.zeros_like(camera), scan, 2e-9, 2e-9)
+

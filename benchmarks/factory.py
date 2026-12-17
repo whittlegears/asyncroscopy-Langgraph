@@ -31,7 +31,9 @@ from workflow_server.authoring.proving import miss  # noqa: E402
 from workflow_server.core.roles import TextEnum  # noqa: E402
 from workflow_server.export.challenge import Task  # noqa: E402
 from workflow_server.export.export import assemble  # noqa: E402
-from workflow_server.library.library import Drafts, Library, Verdict  # noqa: E402
+from workflow_server.library.library import Drafts, Library, Verdict, shipped_specs  # noqa: E402
+from workflow_server.server import make_server  # noqa: E402
+from workflow_server.settings import from_raw  # noqa: E402
 from workflow_server.utils import event_log  # noqa: E402
 
 
@@ -367,6 +369,31 @@ class Factory:
         return made.compile()
 
 
+def server_from_scratch(options: Namespace) -> Any:
+    """The library server in this process, with every proven workflow for the tasks hidden, and the workflows that use
+    them, so the model must write its own. It keeps its drafts in the file beside --db, which validate reads."""
+    drafts = Drafts.beside(Library(options.db))
+
+    def take_out(name: str) -> None:
+        for user in drafts.parents(name):
+            take_out(user["name"])
+        if drafts.latest(name):
+            drafts.delete(name)
+            print("hidden from the model:", name, flush=True)
+
+    for task in options.tasks:
+        for one in drafts.library.proven(task):
+            take_out(one["name"])
+        take_out(task)
+    if options.only_roles_and_steps:  # every workflow written by a person; the factory's own stay
+        for name in shipped_specs():
+            take_out(name)
+    settings = from_raw(
+        {"microscope": "twin", "servers": {"twin": {"autoscript": f"127.0.0.1:{options.port}"}}}
+    )
+    return make_server(drafts, settings)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Run the seven-stage factory for challenge tasks with a local model."
@@ -399,7 +426,19 @@ def main() -> None:
     parser.add_argument("--turns", type=int, default=30)
     parser.add_argument("--context", type=int, default=32768)
     parser.add_argument("--reply-limit", type=int, default=12000)
+    parser.add_argument(
+        "--from-scratch",
+        action="store_true",
+        help="run the library server here and hide the proven workflows for the tasks; --server is then not used",
+    )
+    parser.add_argument(
+        "--only-roles-and-steps",
+        action="store_true",
+        help="with --from-scratch, also hide every workflow in the repository, so the model wires roles and steps",
+    )
     options = parser.parse_args()
+    if options.from_scratch:
+        options.server = server_from_scratch(options)
     factory = Factory(options)
     event_log.start(factory.log.folder / "calls")  # every model and tool call, with its tokens
     print(f"development log: {factory.log.folder}", flush=True)

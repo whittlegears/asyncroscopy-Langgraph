@@ -1,4 +1,4 @@
-"""Each retry of the coarse search lowers the magnification, and tem_autofocus reports where the lens ends."""
+"""Each retry of the coarse search lowers the magnification, and tem_autofocus_two_axes reports where the lens ends."""
 
 import numpy as np
 import pytest
@@ -14,7 +14,7 @@ def shelf():
     book.close()
 
 
-@pytest.mark.parametrize("workflow", ["tem_autofocus", "eucentric_height"])
+@pytest.mark.parametrize("workflow", ["tem_autofocus_two_axes", "eucentric_height_two_stage"])
 def test_each_retry_lowers_the_magnification(shelf, workflow):
     scope = OpticsScope()
     scope.spots = np.empty((0, 2))
@@ -32,7 +32,7 @@ def test_each_retry_lowers_the_magnification(shelf, workflow):
 def test_autofocus_reports_where_the_lens_ends(shelf, target):
     scope = OpticsScope()
     scope.state["optics.focus"]["defocus_m"] = 1.5e-6
-    record = shelf.workflow("tem_autofocus").run(scope, {"target_m": target})
+    record = shelf.workflow("tem_autofocus_two_axes").run(scope, {"target_m": target})
     assert record["status"] == "done", record["error"]
     assert record["outputs"]["focus_m"] == pytest.approx(scope.state["optics.focus"]["defocus_m"], abs=1e-12)
     assert scope.defocus() == pytest.approx(target, abs=3e-8)

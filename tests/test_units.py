@@ -1,7 +1,7 @@
 import pytest
 
 from workflow_server.authoring import authoring
-from workflow_server.library.library import Library
+from workflow_server.library.library import Drafts, Library
 from workflow_server.library.search import Finder
 from workflow_server.library.units import fill, fit
 from workflow_server.settings import SearchSettings
@@ -82,20 +82,22 @@ def test_fit_needs_every_length_used():
 
 
 def test_find_puts_the_fitting_workflow_first_with_its_inputs():
-    library = Library(":memory:")
+    library = Drafts(Library(":memory:"), shipped=True)  # every shipped workflow, proven or not
     finder = Finder(library, SearchSettings(model=""))
     found = authoring.find(
-        library, finder, "Count particles over 3 um x 1 um around stage (5 um, -2 um).", "workflow"
+        library,
+        finder,
+        "Count particles over 3 um x 1 um around stage (5 um, -2 um), with overlapping tiles.",
+        "workflow",
     )
-    first = found["workflows"][0]
-    assert first["name"] == "raster_count"
-    assert first["inputs_from_request"] == pytest.approx(
-        {"x_m": 5e-6, "y_m": -2e-6, "width_m": 3e-6, "height_m": 1e-6}
-    )
-    assert all(
-        "inputs_from_request" not in card
+    filled = {
+        card["name"]: card["inputs_from_request"]
         for card in found["workflows"]
-        if card["name"] not in ("raster_count", "map_region")
+        if "inputs_from_request" in card
+    }
+    assert set(filled) == {"raster_count_tiled", "map_region"} and found["workflows"][0]["name"] in filled
+    assert filled["raster_count_tiled"] == pytest.approx(
+        {"x_m": 5e-6, "y_m": -2e-6, "width_m": 3e-6, "height_m": 1e-6}
     )
     found = authoring.find(library, finder, "Map an area 20 um across and 8 um high.", "workflow")
     assert found["workflows"][0]["name"] == "map_region"

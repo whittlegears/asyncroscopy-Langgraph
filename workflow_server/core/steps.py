@@ -527,6 +527,40 @@ def disc_edge(image: np.ndarray, pixel: float) -> Outputs:
 
 
 @step(
+    "disc_centre",
+    "Size and centre of the illuminated disc in a TEM camera image of the beam, even when the disc is larger than "
+    "the image or cut off by its edge. Use it to watch the beam while the C2 intensity changes: the area is smallest "
+    "at crossover, and the centre tells how far the beam walks.",
+    {
+        "image": image("TEM camera image of the beam"),
+        "smoothing_px": number("px", "blur before the disc is found", default=4.0, min=0.5, max=50),
+    },
+    {
+        "area": number(
+            "", "lit part of the image, 0 to 1; 1 when the image is dark, so it never looks smallest"
+        ),
+        "x": number("", "centre right of the middle, as a part of the image width"),
+        "y": number("", "centre above the middle, as a part of the image height"),
+        "lit": {"type": "boolean", "unit": "", "doc": "false when the image is dark"},
+    },
+)
+def disc_centre(image: np.ndarray, smoothing_px: float) -> Outputs:
+    a = pixels(image)
+    envelope = ndimage.gaussian_filter(a, smoothing_px)
+    weight = np.clip(envelope - 0.5 * envelope.max(), 0, None)
+    if a.mean() < 1 or weight.sum() == 0:
+        return {"area": 1.0, "x": 0.0, "y": 0.0, "lit": False}
+    rows, columns = np.indices(a.shape)
+    total = weight.sum()
+    return {
+        "area": float((weight > 0).mean()),
+        "x": float((weight * columns).sum() / total / a.shape[1] - 0.5),
+        "y": float(0.5 - (weight * rows).sum() / total / a.shape[0]),
+        "lit": True,
+    }
+
+
+@step(
     "zero_setting",
     "Find the two settings [x, y] that bring a measured pair to zero, from three or more tries that were not all on one line.",
     {
@@ -1227,3 +1261,4 @@ def line_counts(
         "table": table,
         "total": float(a.sum()),
     }
+
