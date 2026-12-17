@@ -66,6 +66,8 @@ The coordination agent in the GUI calls these tools:
 - `draft_workflow`: check, create, patch or delete a workflow or an agent.
 - `run_workflow`, `workflow_status`, `stop_workflow`, `list_runs`.
 - `connected_servers`: the servers in use, and which one is the microscope.
+- `use_server`: choose the connected server to draft and test on. A server with roles becomes the microscope; the tools of any other instrument become nodes.
+- `test_workflow`: run a draft several times on that server. Each run gets a reason from `expect`, a condition on the outputs, and a trace. Patch the draft and test again.
 
 Angstrom also calls `set_connected_servers` with the servers that are connected in it, so their tools become nodes. Its model cannot call that tool.
 

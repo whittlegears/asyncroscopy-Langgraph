@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Iterable
 
 from ..core.roles import TextEnum
 from ..core.scope import plain
-from ..core.walk_workflow import RunRecord, RunStatus, Spec
+from ..core.walk_workflow import RunRecord, RunStatus, Spec, same_spec
 from ..graph.graph import Agent, Entry, Workflow, entry, is_agent
 from ..graph.graph_checks import close_to
 from ..library import units
@@ -36,7 +36,7 @@ after_find = (
     f'{{"workflow": name}}. The manual is view_workflow with name {manual_name}'
 )
 after_save = (
-    "saved as a draft. Test it with run_workflow. "
+    "saved as a draft. Test it with test_workflow and an expect that states the goal. "
     "If the run fails, patch the workflow and say in reason what was wrong. "
     "It joins the library only when it passes a task's judge without an error on every seed"
 )
@@ -344,7 +344,7 @@ def manage(
     notes = draft_notes(library, workflow, None if exists else finder)
     if action == Action.CHECK:
         return checked(workflow, notes, bool(exists))
-    if exists and workflow.spec == exists["spec"] and guide in (None, exists["guide"]):
+    if exists and same_spec(workflow.spec, exists["spec"]) and guide in (None, exists["guide"]):
         return fail(
             "the patch changes nothing",
             "send the nodes, edges, inputs, outputs or guide that must be different",
@@ -430,7 +430,7 @@ def save_draft(
             **made,
             **notes,
             "next": f"saved as {made['name']}; the shipped {made['kept']} is unchanged. "
-            f"Test it with run_workflow and name {made['name']}, and patch {made['name']} from now on",
+            f"Test it with test_workflow and name {made['name']}, and patch {made['name']} from now on",
         }
     more = (or_use_similar if notes.get("similar") else "") + (f". {after_skill}" if as_skill else "")
     return {"ok": True, **made, **notes, "next": after_save + more}
@@ -625,6 +625,8 @@ def changes_between(old: Spec, new: Spec) -> list[str]:
     for key in sorted(set(old) | set(new)):
         before, after = old.get(key), new.get(key)
         if before == after:
+            if key == "nodes" and isinstance(before, dict) and list(before) != list(after):
+                changed.append("nodes order")
             continue
         if isinstance(before, dict) and isinstance(after, dict):
             changed += [

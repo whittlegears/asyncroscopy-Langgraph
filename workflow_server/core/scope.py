@@ -6,6 +6,8 @@ import threading
 import time
 from typing import Any, Callable
 
+import numpy as np
+
 from .roles import MissingRole, NodeKind, Role, ScopeError, Stopped, TextEnum, check_args, roles
 
 Values = dict[str, Any]
@@ -386,14 +388,31 @@ def described(problem: BaseException) -> str:
     return f"{name}: {problem}" if str(problem) else name
 
 
+def structure(image: Any) -> float:
+    """How much neighbouring pixels agree, from 0 for noise or a flat image to 1 for smooth detail: the lesser
+    correlation along rows and along columns, so scan-line offsets alone do not count as detail."""
+    a = np.asarray(image, dtype=float)
+    pairs = ((a[:, :-1], a[:, 1:]), (a[:-1], a[1:]))
+    found = []
+    for one, two in pairs:
+        one, two = one - one.mean(), two - two.mean()
+        spread = float(np.sqrt((one * one).sum() * (two * two).sum()))
+        found.append(float((one * two).sum()) / spread if spread else 0.0)
+    return min(found)
+
+
 def plain(value: Any, limit: int | None = 40) -> Any:
-    """value in a form JSON can hold. Arrays become their shape, mean and std; lists keep limit items."""
+    """value in a form JSON can hold. Arrays become their shape, mean and std, and an image its structure too;
+    lists keep limit items."""
     if hasattr(value, "shape") and getattr(value, "ndim", 0):
-        return {
+        shown = {
             "array": list(value.shape),
             "mean": round(float(value.mean()), 6),
             "std": round(float(value.std()), 6),
         }
+        if value.ndim == 2 and min(value.shape) >= 16:
+            shown["structure"] = round(structure(value), 3)
+        return shown
     if hasattr(value, "item"):
         return value.item()
     if isinstance(value, dict):
