@@ -1,6 +1,6 @@
 {
  "center_c2_aperture": {
-  "hash": "a8776282f0faf9d7063579b5327fc9e37ace0c2d78ca5f9d8d8d01f84db9e0dc",
+  "hash": "b9c3c6da6a78a8c5a7361f685b7ddb4442b682212e558649426a18734896aa7e",
   "verdict": {
    "bench": "edmore-twin",
    "problems": [],
@@ -8,26 +8,41 @@
     {
      "clean": true,
      "error": "",
+     "measured": {
+      "end": 0.00012080738159505099,
+      "start": 0.34131281919078915
+     },
+     "miss": 0.012,
      "passed": true,
-     "seconds": 20.5,
+     "seconds": 11.6,
      "seed": 1
     },
     {
      "clean": true,
      "error": "",
+     "measured": {
+      "end": 0.000112149110019028,
+      "start": 0.2856180927087557
+     },
+     "miss": 0.011,
      "passed": true,
-     "seconds": 20.7,
+     "seconds": 11.4,
      "seed": 2
     },
     {
      "clean": true,
      "error": "",
+     "measured": {
+      "end": 6.373573505664902e-05,
+      "start": 0.32492420430295194
+     },
+     "miss": 0.006,
      "passed": true,
-     "seconds": 18.6,
+     "seconds": 11.0,
      "seed": 3
     }
    ],
-   "score": 0.937695353198583,
+   "score": 0.9635974304068523,
    "task": "center_c2_aperture"
   },
   "workflow": "center_c2_aperture"

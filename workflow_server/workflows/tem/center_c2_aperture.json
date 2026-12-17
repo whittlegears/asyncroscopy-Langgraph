@@ -1,281 +1,282 @@
 {
  "name": "center_c2_aperture",
- "description": "Centre the C2 aperture on the optic axis. It sets the eucentric height and the rotation centre first, then uses the diffraction disc of the focused probe.",
- "inputs": {
-  "first_length_m": {
-   "type": "number",
-   "unit": "m",
-   "doc": "first camera length",
-   "default": 0.077,
-   "min": 0.005,
-   "max": 10
-  },
-  "second_length_m": {
-   "type": "number",
-   "unit": "m",
-   "doc": "second camera length; its pattern must be turned against the first",
-   "default": 0.06,
-   "min": 0.005,
-   "max": 10
-  },
-  "spread": {
-   "type": "number",
-   "unit": "",
-   "doc": "C2 is raised this much during the disc pictures, so that they average over the specimen",
-   "default": 0.3,
-   "min": 0,
-   "max": 0.6
-  },
-  "probe_m": {
-   "type": "number",
-   "unit": "m",
-   "doc": "aperture move used to learn the response",
-   "default": 5e-06,
-   "min": 2e-07,
-   "max": 3e-05
-  },
-  "exposure_s": {
-   "type": "number",
-   "unit": "s",
-   "doc": "exposure of each disc picture",
-   "default": 0.2,
-   "min": 0.001,
-   "max": 10
-  },
-  "repeats": {
-   "type": "integer",
-   "unit": "",
-   "doc": "measurements after the first correction",
-   "default": 3,
-   "min": 1,
-   "max": 8
-  },
-  "tolerance_m": {
-   "type": "number",
-   "unit": "m",
-   "doc": "stop with an error when the last correction is larger than this",
-   "default": 1e-07,
-   "min": 1e-08,
-   "max": 1e-05
-  }
- },
+ "description": "Centres the C2 condenser aperture so that the beam stays in the same place when spread and converged.",
+ "inputs": {},
  "nodes": {
-  "height": {
-   "workflow": "eucentric_height",
-   "with": {}
+  "img_high": {
+   "with": {
+    "exposure_s": 0.1,
+    "size": 512
+   },
+   "act": "acquire.image"
   },
-  "axis": {
-   "workflow": "rotation_centre",
-   "with": {}
+  "set_high": {
+   "act": "optics.intensity",
+   "with": {
+    "intensity": "{high.value}"
+   }
+  },
+  "disc": {
+   "with": {
+    "image": "{img.image}"
+   },
+   "step": "disc_centre",
+   "collect": true
+  },
+  "sweep": {
+   "step": "spread",
+   "with": {
+    "span": 0.16,
+    "count": 9,
+    "centre": 0.48
+   }
+  },
+  "pos_col": {
+   "step": "column",
+   "with": {
+    "name": "value",
+    "rows": "{aim.all}"
+   }
+  },
+  "aim": {
+   "collect": true,
+   "with": {
+    "value": "{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])}"
+   },
+   "step": "calculate"
   },
   "place": {
    "read": "aperture.c2"
   },
-  "park": {
-   "act": "beam.place",
+  "walk": {
    "with": {
-    "x": 0.5,
-    "y": 0.5
-   }
+    "value": "{[disc_low.x - disc_high.x, disc_low.y - disc_high.y]}"
+   },
+   "collect": true,
+   "step": "calculate"
   },
-  "probe": {
-   "read": "optics.intensity"
-  },
-  "spread": {
+  "set_i": {
    "act": "optics.intensity",
    "with": {
-    "intensity": "{min(1.0, probe.intensity + inputs.spread)}"
+    "intensity": "{sweep.values[visits.set_i]}"
    }
   },
-  "aim": {
+  "low": {
    "step": "calculate",
    "with": {
-    "value": "{first([solve.x, solve.y], [place.x_m + [0, inputs.probe_m, 0][visits.aim], place.y_m + [0, 0, inputs.probe_m][visits.aim]])}"
+    "value": "{crossover.value - 0.05}"
+   }
+  },
+  "img": {
+   "with": {
+    "size": 512,
+    "exposure_s": 0.1
    },
-   "collect": true
+   "act": "acquire.image"
   },
-  "move": {
-   "act": "aperture.c2",
+  "img_low": {
    "with": {
-    "x_m": "{aim.value[0]}",
-    "y_m": "{aim.value[1]}"
-   }
-  },
-  "shot_a": {
-   "act": "acquire.diffraction",
-   "with": {
-    "camera_length_m": "{inputs.first_length_m}",
-    "exposure_s": "{inputs.exposure_s}"
-   }
-  },
-  "shot_b": {
-   "act": "acquire.diffraction",
-   "with": {
-    "camera_length_m": "{inputs.second_length_m}",
-    "exposure_s": "{inputs.exposure_s}"
-   }
-  },
-  "disc_a": {
-   "step": "disc_edge",
-   "with": {
-    "image": "{shot_a.image}",
-    "pixel": "{shot_a.pixel_rad}"
-   }
-  },
-  "disc_b": {
-   "step": "disc_edge",
-   "with": {
-    "image": "{shot_b.image}",
-    "pixel": "{shot_b.pixel_rad}"
-   }
-  },
-  "seen": {
-   "step": "calculate",
-   "with": {
-    "value": "{[disc_a.x - disc_b.x, disc_a.y - disc_b.y]}"
+    "exposure_s": 0.1,
+    "size": 512
    },
-   "collect": true
+   "act": "acquire.image"
   },
-  "tried": {
+  "disc_low": {
+   "step": "disc_centre",
+   "with": {
+    "image": "{img_low.image}"
+   }
+  },
+  "disc_high": {
+   "with": {
+    "image": "{img_high.image}"
+   },
+   "step": "disc_centre"
+  },
+  "reset_i": {
+   "act": "optics.intensity",
+   "with": {
+    "intensity": "{low.value - 0.03}"
+   }
+  },
+  "walk_col": {
    "step": "column",
    "with": {
-    "rows": "{aim.all}",
-    "name": "value"
-   }
-  },
-  "answers": {
-   "step": "column",
-   "with": {
-    "rows": "{seen.all}",
+    "rows": "{walk.all}",
     "name": "value"
    }
   },
   "solve": {
-   "step": "zero_setting",
    "with": {
-    "settings": "{tried.value}",
-    "measured": "{answers.value}"
+    "measured": "{walk_col.value}",
+    "settings": "{pos_col.value}"
+   },
+   "step": "zero_setting"
+  },
+  "reset_i2": {
+   "with": {
+    "intensity": "{low.value - 0.03}"
+   },
+   "act": "optics.intensity"
+  },
+  "high": {
+   "step": "calculate",
+   "with": {
+    "value": "{crossover.value + 0.05}"
    }
   },
-  "settle": {
-   "act": "aperture.c2",
+  "set_low": {
+   "with": {
+    "intensity": "{low.value}"
+   },
+   "act": "optics.intensity"
+  },
+  "final_move": {
    "with": {
     "x_m": "{solve.x}",
     "y_m": "{solve.y}"
-   }
+   },
+   "act": "aperture.c2"
   },
-  "converge": {
-   "act": "optics.intensity",
+  "crossover_pick": {
    "with": {
-    "intensity": "{probe.intensity}"
-   }
+    "kind": "lowest",
+    "name": "area",
+    "rows": "{disc.all}"
+   },
+   "step": "pick"
   },
-  "good": {
-   "step": "check",
+  "crossover": {
    "with": {
-    "ok": "{solve.move < inputs.tolerance_m and solve.evenness > 0.5}",
-    "message": "the aperture position did not settle; check that the whole disc is in the camera at both camera lengths and that they turn the pattern differently"
+    "value": "{sweep.values[crossover_pick.index]}"
+   },
+   "step": "calculate"
+  },
+  "move_ap": {
+   "act": "aperture.c2",
+   "with": {
+    "x_m": "{aim.value[0]}",
+    "y_m": "{aim.value[1]}"
    }
   }
  },
  "edges": [
   [
    "start",
-   "height"
-  ],
-  [
-   "height",
-   "axis"
-  ],
-  [
-   "axis",
    "place"
   ],
   [
    "place",
-   "park"
+   "sweep"
   ],
   [
-   "park",
-   "probe"
+   "sweep",
+   "set_i"
   ],
   [
-   "probe",
-   "spread"
+   "set_i",
+   "img"
   ],
   [
-   "spread",
+   "img",
+   "disc"
+  ],
+  {
+   "max_visits": 9,
+   "to": "set_i",
+   "when": "visits.disc < 9",
+   "otherwise": "crossover_pick",
+   "from": "disc"
+  },
+  [
+   "crossover_pick",
+   "crossover"
+  ],
+  [
+   "crossover",
+   "low"
+  ],
+  [
+   "low",
+   "high"
+  ],
+  [
+   "high",
    "aim"
   ],
   [
    "aim",
-   "move"
+   "move_ap"
   ],
   [
-   "move",
-   "shot_a"
+   "move_ap",
+   "reset_i"
   ],
   [
-   "shot_a",
-   "shot_b"
+   "reset_i",
+   "set_low"
   ],
   [
-   "shot_b",
-   "disc_a"
+   "set_low",
+   "img_low"
   ],
   [
-   "disc_a",
-   "disc_b"
+   "img_low",
+   "disc_low"
   ],
   [
-   "disc_b",
-   "seen"
+   "disc_low",
+   "reset_i2"
+  ],
+  [
+   "reset_i2",
+   "set_high"
+  ],
+  [
+   "set_high",
+   "img_high"
+  ],
+  [
+   "img_high",
+   "disc_high"
+  ],
+  [
+   "disc_high",
+   "walk"
   ],
   {
-   "from": "seen",
-   "when": "visits.seen < 3",
+   "from": "walk",
+   "when": "visits.walk < 3",
+   "max_visits": 6,
    "to": "aim",
-   "otherwise": "tried",
-   "max_visits": 12
+   "otherwise": "pos_col"
   },
   [
-   "tried",
-   "answers"
+   "pos_col",
+   "walk_col"
   ],
   [
-   "answers",
+   "walk_col",
    "solve"
   ],
   {
+   "when": "visits.solve < 3",
+   "max_visits": 6,
    "from": "solve",
-   "when": "visits.solve <= inputs.repeats",
-   "to": "aim",
-   "otherwise": "settle",
-   "max_visits": 12
+   "otherwise": "final_move",
+   "to": "aim"
   },
   [
-   "settle",
-   "converge"
-  ],
-  [
-   "converge",
-   "good"
-  ],
-  [
-   "good",
+   "final_move",
    "end"
   ]
  ],
  "outputs": {
-  "x_m": "{solve.x}",
-  "y_m": "{solve.y}",
-  "moved_m": "{hypot(solve.x - place.x_m, solve.y - place.y_m)}",
-  "last_move_m": "{solve.move}",
-  "misfit_m": "{solve.misfit}",
-  "axis_misfit_rad": "{axis.misfit_rad}"
+  "aperture_y": "{solve.y}",
+  "move": "{solve.move}",
+  "aperture_x": "{solve.x}"
  },
  "restore": [
-  "optics.beam_tilt"
- ],
- "max_seconds": 300
+  "optics.intensity"
+ ]
 }

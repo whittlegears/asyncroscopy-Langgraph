@@ -164,6 +164,25 @@ def test_disc_edge_is_better_than_a_tenth_of_a_pixel():
         steps["disc_edge"].run({"image": np.roll(disc, 170, 1) * (xx > 200), "pixel": 1.0})
 
 
+def test_disc_centre_follows_a_disc_that_is_cut_off_and_calls_a_dark_image_largest():
+    yy, xx = np.mgrid[:512, :512]
+    rng = np.random.default_rng(4)
+
+    def disc(x, y, radius):
+        return rng.poisson(800 / (1 + np.exp((np.hypot(xx - x, yy - y) - radius) / 2)) + 5)
+
+    small, large = steps["disc_centre"].run({"image": disc(300, 200, 60), "smoothing_px": 4.0}), steps["disc_centre"].run(
+        {"image": disc(300, 200, 150), "smoothing_px": 4.0}
+    )
+    assert small["lit"] and small["area"] < large["area"]
+    assert small["x"] == pytest.approx((300 - 0) / 512 - 0.5, abs=0.01)
+    assert small["y"] == pytest.approx(0.5 - 200 / 512, abs=0.01)
+    left, right = (steps["disc_centre"].run({"image": disc(x, 256, 400), "smoothing_px": 4.0}) for x in (200, 320))
+    assert right["x"] > left["x"]  # a disc larger than the image still moves its centre the right way
+    dark = steps["disc_centre"].run({"image": np.zeros((128, 128)), "smoothing_px": 4.0})
+    assert dark == {"area": 1.0, "x": 0.0, "y": 0.0, "lit": False}
+
+
 def test_zero_setting_solves_a_turned_pair_and_refuses_a_line():
     answer = np.array([[0.2, -0.9], [0.8, 0.3]])
     tried = [[0, 0], [1, 0], [0, 1], [2, 2]]
@@ -205,7 +224,7 @@ def test_the_alignment_chain_works_on_a_misaligned_column(shelf, twin):
     twin.m.optics.unblank()
     truth(twin, "twin.randomize=4")
     spot = twin.m.optics.spot_size_index
-    record = shelf.workflow("center_c2_aperture").run(twin)
+    record = shelf.workflow("center_c2_by_diffraction").run(twin)
     assert record["status"] == "done", record["error"]
     now = json.loads(truth(twin))
     assert now["c2Aperture"] < 0.01 and abs(now["eucentricZ_um"]) < 0.5

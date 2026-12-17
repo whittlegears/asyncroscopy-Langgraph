@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from dataclasses import dataclass
@@ -126,8 +127,10 @@ class Model:
             settings,
             os.environ.get(settings.key_env, "") if settings.key_env else "",
         )
-        self.native = not settings.url.rstrip("/").endswith("/v1")
+        # Ollama's own API, unless the URL is an OpenAI-compatible one: .../v1, or Google AI Studio's .../openai
+        self.native = not settings.url.rstrip("/").endswith(("/v1", "/openai"))
         self.anthropic = settings.url.rstrip("/") == "https://api.anthropic.com/v1"
+        self.google = settings.url.rstrip("/").endswith("/openai")  # Google AI Studio takes no seed
         self.worker = ThreadPoolExecutor(1, "model")
         self.log = TrainingLog(settings.training_data) if settings.training_data else None
 
@@ -182,7 +185,13 @@ class Model:
             headers["anthropic-version"] = "2023-06-01"
             if self.settings.workspace:
                 headers["anthropic-workspace-id"] = self.settings.workspace
-        got = httpx2.post(self.settings.url.rstrip("/") + path, json=body, headers=headers, timeout=limit)
+        # A hosted model that is busy (429, 502, 503, 504) is asked again after a pause, so the author does not read a busy
+        # server as a refused call.
+        for pause in (5, 15, 30, 60, 120, 0):
+            got = httpx2.post(self.settings.url.rstrip("/") + path, json=body, headers=headers, timeout=limit)
+            if got.status_code not in (429, 502, 503, 504) or not pause:
+                break
+            time.sleep(pause)
         if got.status_code != 200:
             raise ScopeError(f"the model {body['model']} refused: {got.status_code} {got.text[:300]}")
         return got.json()
@@ -224,7 +233,13 @@ class Model:
 
     def _open(self, name: str, messages: list[Message], tools: list[dict[str, Any]], limit: float) -> Turn:
         sent = openai_messages(messages)
-        options = {"max_tokens": 8192} if self.anthropic else {"temperature": 0, "seed": 1}
+        options = (
+            {"max_tokens": 8192}
+            if self.anthropic
+            else {"temperature": 0}
+            if self.google
+            else {"temperature": 0, "seed": 1}
+        )
         got = self._post(
             "/chat/completions",
             {"model": name, "messages": sent, "tools": tools, **options},
