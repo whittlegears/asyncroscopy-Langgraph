@@ -1,0 +1,9 @@
+center_c2_aperture   seed 1  FAIL  15.2 s  {"start": 0.34131281919078915, "end": 0.19319801304686995}
+center_c2_aperture   seed 2  FAIL  12.5 s  {"start": 0.2856180927087552, "end": 0.4328256945906536}
+center_c2_aperture   seed 3  FAIL  12.7 s  {"start": 0.32492420430295155, "end": 0.20298486252809061}
+center_c2_aperture   seed 4  FAIL  12.8 s  {"start": 0.27098361721029474, "end": 0.1585890328797245}
+center_c2_aperture   seed 5  FAIL  12.4 s  {"start": 0.2705454923631622, "end": 0.39209587508378524}
+
+score 0.000
+/private/tmp/claude-501/s/449144525865/scratchpad/challenge/MLM3_Challenges/mlm3/skills.py:134: DeprecationWarning: The function 'unblank' is deprecated and will be removed in version 1.21
+  m.vacuum.column_valves.open(); m.optics.unblank()

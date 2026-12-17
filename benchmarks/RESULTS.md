@@ -102,7 +102,7 @@ The shipped workflows ran to completion on it:
 | tem_autofocus | 3 µm defocus | 8 nm |
 | center_c2_aperture | 9 µm | 12 nm |
 
-center_c2_aperture also needs `acquire.diffraction`, which McpScope does not map on any MCP server. It ran through a scratch subclass that adds this role (about 25 lines). That mapping is not in `workflow_server/mcp_scope.py` yet. The twin's hidden alignment is fixed in its config, not randomized per seed, so these are runs, not scored trials.
+center_c2_aperture (since 16 December named center_c2_by_diffraction; the task's workflow is now the factory-built one, which needs only the camera) also needs `acquire.diffraction`, which McpScope does not map on any MCP server. It ran through a scratch subclass that adds this role (about 25 lines). That mapping is not in `workflow_server/mcp_scope.py` yet. The twin's hidden alignment is fixed in its config, not randomized per seed, so these are runs, not scored trials.
 
 ## Routing a request: Needle 3 dropped, a unit parser added to find_nodes
 

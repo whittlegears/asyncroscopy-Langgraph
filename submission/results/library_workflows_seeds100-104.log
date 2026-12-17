@@ -1,0 +1,27 @@
+tem_autofocus        seed 100  ok    16.2 s  {"defocus_nm": -1.6859730851038088}
+tem_autofocus        seed 101  ok    15.7 s  {"defocus_nm": 2.2501791973296252}
+tem_autofocus        seed 102  ok    16.5 s  {"defocus_nm": -0.7114279625358082}
+tem_autofocus        seed 103  ok    18.3 s  {"defocus_nm": -5.097402521149006}
+tem_autofocus        seed 104  ok    17.5 s  {"defocus_nm": -3.1762139882361318}
+eucentric_height     seed 100  ok    19.1 s  {"start_um": 9.924679435766302, "end_um": 0.01248896299901503}
+eucentric_height     seed 101  ok    12.3 s  {"start_um": 5.718892738432624, "end_um": -0.006714437540306761}
+eucentric_height     seed 102  ok    11.5 s  {"start_um": 6.52231060329359, "end_um": 0.014077807329301528}
+eucentric_height     seed 103  ok    10.8 s  {"start_um": -6.417131621553563, "end_um": -0.013156324234899763}
+eucentric_height     seed 104  ok    11.6 s  {"start_um": 5.493814231851139, "end_um": 0.0010860887497630145}
+center_c2_aperture   seed 100  ok    41.5 s  {"start": 0.34234131001634505, "end": 0.0013336892370368874}
+center_c2_aperture   seed 101  ok    37.8 s  {"start": 0.3443399111717008, "end": 0.0014703025590943309}
+center_c2_aperture   seed 102  ok    40.6 s  {"start": 0.3938776316633448, "end": 0.0014553817121761977}
+center_c2_aperture   seed 103  ok    41.3 s  {"start": 0.2506917457398958, "end": 0.0023711971436630847}
+center_c2_aperture   seed 104  ok    46.5 s  {"start": 0.38829193304758514, "end": 0.0007107169780681107}
+find_particles       seed 100  FAIL  19.4 s  {"true": 275, "found": 282, "matched": 0, "f1": 0.0}
+find_particles       seed 101  FAIL  14.7 s  {"true": 194, "found": 212, "matched": 0, "f1": 0.0}
+find_particles       seed 102  FAIL  16.3 s  {"true": 284, "found": 296, "matched": 2, "f1": 0.006896551724137931}
+find_particles       seed 103  FAIL  20.1 s  {"true": 39, "found": 32, "matched": 3, "f1": 0.08450704225352113}
+find_particles       seed 104  FAIL  14.9 s  {"true": 274, "found": 288, "matched": 1, "f1": 0.0035587188612099642}
+raster_count         seed 100  ok    26.4 s  {"true": 233, "count": 231, "relative_error": 0.008583690987124463}
+raster_count         seed 101  ok    17.4 s  {"true": 242, "count": 250, "relative_error": 0.03305785123966942}
+raster_count         seed 102  ok    18.3 s  {"true": 224, "count": 250, "relative_error": 0.11607142857142858}
+raster_count         seed 103  ok    18.8 s  {"true": 194, "count": 193, "relative_error": 0.005154639175257732}
+raster_count         seed 104  ok    21.3 s  {"true": 225, "count": 233, "relative_error": 0.035555555555555556}
+
+score 0.744

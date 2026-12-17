@@ -1,0 +1,2028 @@
+hidden from the model: center_c2_aperture
+[1] the model refused: the model gemma-4-31b-it refused: 503 [{
+  "error": {
+    "code": 503,
+    "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "status": "UNAVAILABLE"
+  }
+}
+]
+[2] <thought>The user wants to create a workflow named `factory_center_c2_aperture_v1` to center the C2 condenser aperture.
+The workflow should:
+1. Read the current aperture position (`aperture.c2`).
+2. Find the crossover intensity:
+    - Sweep intensities (center 0.48, span 0.16, count 9).
+    - For each intensity: set intensity, acquire image, find disc center.
+    - Find the intensity where the disc size is lowest (crossover).
+3. Calculate two measuring intensities: `crossover - 0.05` (low) and `crossover + 0.05` (high).
+4. Measure the "walk" at a given aperture position:
+    - Set intensity to `low - 0.03`, then `low`, acquire image, find disc center.
+    - Set intensity to `low - 0.03`, then `high`, acquire image, find disc center.
+    - Walk = `[low.x - high.x, low.y - high.y]`.
+5. Learn the response and solve:
+    - Move aperture to positions: start, start + 3um X, start + 3um Y.
+    - Measure walk at each.
+    - Use `zero_setting` to find the zero position.
+    - Loop back to measure the correction.
+    - Finally, move aperture to the zero position.
+6. Restore `optics.intensity`.
+
+I need to find the roles and steps mentioned:
+- `aperture.c2` (node place)
+- `optics.intensity` (act)
+- `acquire.image` (act)
+- `disc_centre` (step)
+- `pick` (step)
+- `calculate` (step)
+- `column` (step)
+- `zero_setting` (step)
+
+Let's start by finding these nodes.</thought>
+Client connecting to [127.0.0.1:7524]...
+Client connected to [127.0.0.1:7524]
+[2] find_nodes {"query": "aperture.c2 optics.intensity acquire.image disc_centre pick calculate column zero_setting"}
+    -> {"ok":true,"best":["role aperture.c2","role optics.intensity","role acquire.image","step disc_centre","step pick","step calculate","step column","step zero_setting"],"search":"by name","workflows":[],"roles":[{"role":"aperture.c2","does":"Position of the inserted C2 aperture.","act_with":{"x_m":"num
+[3] <thought>I have all the necessary roles and steps. Now I will design the workflow `factory_center_c2_aperture_v1`.
+
+**Workflow Structure:**
+- **Inputs:** None.
+- **Outputs:** `aperture_pos` (the final position of the aperture).
+- **Restore:** `optics.intensity`.
+
+**Nodes and Edges:**
+1. `place`: `read` `aperture.c2`.
+2. `spread`: `step` `spread` (Wait, `spread` is not a step in the list. The user said "Step spread with centre 0.48, span 0.16, count 9". I should check if `spread` is a step. Looking at the `find_nodes` results, it's not there. I'll check for `spread` specifically).
+3. `intensity_loop`: `act` `optics.intensity` with `{sweep.values[visits.set_i]}`.
+4. `image_loop`: `act` `acquire.image` with `size: 512, exposure_s: 0.1`.
+5. `disc_loop`: `step` `disc_centre` with `image: {image_loop.image}`, `collect: true`.
+6. `crossover_pick`: `step` `pick` with `rows: {disc_loop.all}`, `name: "area"`, `kind: "lowest"`.
+7. `crossover_val`: `step` `calculate` with `value: {sweep.values[crossover_pick.index]}`.
+8. `low_val`: `step` `calculate` with `value: {crossover_val.value - 0.05}`.
+9. `high_val`: `step` `calculate` with `value: {crossover_val.value + 0.05}`.
+10. `walk_measure`: This is a sequence.
+    - `set_low_pre`: `act` `optics.intensity` with `{low_val.value - 0.03}`.
+    - `set_low`: `act` `optics.intensity` with `{low_val.value}`.
+    - `img_low`: `act` `acquire.image` with `size: 512, exposure_s: 0.1`.
+    - `disc_low`: `step` `disc_centre` with `image: {img_low.image}`.
+    - `set_high_pre`: `act` `optics.intensity` with `{low_val.value - 0.03}`.
+    - `set_high`: `act` `optics.intensity` with `{high_val.value}`.
+    - `img_high`: `act` `acquire.image` with `size: 512, exposure_s: 0.1`.
+    - `disc_high`: `step` `disc_centre` with `image: {img_high.image}`.
+    - `walk_calc`: `step` `calculate` with `value: [{disc_low.x - disc_high.x, disc_low.y - disc_high.y}]`, `collect: true`.
+
+11. `aim`: `act` `aperture.c2` with `x_m: {first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])[0]}`, `y_m: {first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])[1]}`.
+    Wait, the user provided a specific expression: `{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])}`.
+    This expression seems to handle the logic of "start, start+3um X, start+3um Y, then solve.x, solve.y".
+    Actually, `first(A, B)` usually means "if A exists use A, else B".
+    The logic is:
+    - Visit 0: `place.x_m + 0`, `place.y_m + 0`
+    - Visit 1: `place.x_m + 3e-6`, `place.y_m + 0`
+    - Visit 2: `place.x_m + 0`, `place.y_m + 3e-6`
+    - Visit 3+: `solve.x`, `solve.y` (after `zero_setting` has run).
+
+12. `solve`: `step` `zero_setting` with `settings: {pos_col.value}`, `measured: {walk_col.value}`.
+13. `pos_col`: `step` `column` with `rows: {aim.all}`, `name: "value"`. (Wait, `aim` is an `act` node, it doesn't have a `value`. I need to collect the positions).
+    Actually, I should use a `calculate` node to collect the positions used in `aim`.
+
+Let's refine the `aim` and `solve` loop.
+The user says: "Before each measurement move the aperture with aperture.c2 to a position from a step calculate with collect true... The expression {first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])} does this in a node named aim."
+Wait, if `aim` is the node that moves the aperture, it's an `act` node. But the expression is for the *position*.
+So:
+- `aim_pos`: `step` `calculate` with `value: {first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim_pos], place.y_m + [0, 0, 3e-6][visits.aim_pos]])}`, `collect: true`.
+- `aim_act`: `act` `aperture.c2` with `x_m: {aim_pos.value[0]}`, `y_m: {aim_pos.value[1]}`.
+- Then the walk measurement sequence.
+- Then `pos_col`: `step` `column` with `rows: {aim_pos.all}`, `name: "value"`.
+- Then `walk_col`: `step` `column` with `rows: {walk_calc.all}`, `name: "value"`.
+- Then `solve`: `step` `zero_setting` with `settings: {pos_col.value}`, `measured: {walk_col.value}`.
+
+Wait, the user says "Loop back to aim three more times so each correction is measured again".
+So the loop is: `aim_pos` -> `aim_act` -> `walk_measure` -> `solve` (if visits >= 3).
+Actually, `solve` should be called after 3 measurements, and then the loop continues for 3 more.
+
+Let's check for the `spread` step. I'll search for it.</thought>
+[3] find_nodes {"query": "spread"}
+    -> {"ok":true,"best":["step spread"],"search":"by name","workflows":[],"steps":[{"step":"spread","does":"Evenly spaced numbers around a centre, for a sweep.","with":{"centre":"number: middle value","span":"number, 0 to : distance from the first to the last value","count":"integer, 2 to 200: how many va
+[4] <thought
+>Okay, `spread` exists. Now I have everything.
+
+**Detailed Workflow Plan:**
+- `name`: `factory_center_c2_aperture_v1`
+- `inputs`: {}
+- `outputs`: { `aperture_pos`: `{final_aim.x_m, final_aim.y_m}` }
+- `restore`: [`optics.intensity`]
+
+**Nodes:**
+1. `place`: `read` `aperture.c2`
+2. `sweep`: `step` `spread` with `centre: 0.48, span: 0.16, count: 9`
+3. `set_i`: `act` `optics.intensity` with `intensity: {sweep.values[visits.set_i]}`
+4. `img_i`: `act` `acquire.image` with `size: 512, exposure_s: 0.1`
+5. `disc_i`: `step` `disc_centre` with `image: {img_i.image}`, `collect: true`
+6. `crossover_pick`: `step` `pick` with `rows: {disc_i.all}`, `name: "area"`, `kind: "lowest"`
+7. `crossover_val`: `step` `calculate` with `value: {sweep.values[crossover_pick.index]}`
+8. `low_val`: `step` `calculate` with `value: {crossover_val.value - 0.05}`
+9. `high_val`: `step` `calculate` with `value: {crossover_val.value + 0.05}`
+10. `aim_pos`: `step` `calculate` with `value: {first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim_pos], place.y_m + [0, 0, 3e-6][visits.aim_pos]])}`, `collect: true`
+11. `aim_act`: `act` `aperture.c2` with `x_m: {aim_pos.value[0]}`, `y_m: {aim_pos.value[1]}`
+12. `set_low_pre`: `act` `optics.intensity` with `intensity: {low_val.value - 0.03}`
+13. `set_low`: `act` `optics.intensity` with `intensity: {low_val.value}`
+14. `img_low`: `act` `acquire.image` with `size: 512, exposure_s: 0.1`
+15. `disc_low`: `step` `disc_centre` with `image: {img_low.image}`
+16. `set_high_pre`: `act` `optics.intensity` with `intensity: {low_val.value - 0.03}`
+17. `set_high`: `act` `optics.intensity` with `intensity: {high_val.value}`
+18. `img_high`: `act` `acquire.image` with `size: 512, exposure_s: 0.1`
+19. `disc_high`: `step` `disc_centre` with `image: {img_high.image}`
+20. `walk_calc`: `step` `calculate` with `value: [{disc_low.x - disc_high.x, disc_low.y - disc_high.y}]`, `collect: true`
+21. `pos_col`: `step` `column` with `rows: {aim_pos.all}`, `name: "value"`
+22. `walk_col`: `step` `column` with `rows: {walk_calc.all}`, `name: "value"`
+23. `solve`: `step` `zero_setting` with `settings: {pos_col.value}`, `measured: {walk_col.value}`
+24. `final_aim`: `act` `aperture.c2` with `x_m: {solve.x}`, `y_m: {solve.y}`
+
+**Edges:**
+- `place` -> `sweep`
+- `sweep` -> `set_i`
+- `set_i` -> `img_i`
+- `img_i` -> `disc_i`
+- `disc_i` -> `set_i` (conditional: `visits.disc_i < 9`)
+- `disc_i` -> `crossover_pick` (conditional: `visits.disc_i == 9`)
+- `crossover_pick` -> `crossover_val`
+- `crossover_val` -> `low_val`
+- `low_val` -> `high_val`
+- `high_val` -> `aim_pos`
+- `aim_pos` -> `aim_act`
+- `aim_act` -> `set_low_pre`
+- `set_low_pre` -> `set_low`
+- `set_low` -> `img_low`
+- `img_low` -> `disc_low`
+- `disc_low` -> `set_high_pre`
+- `set_high_pre` -> `set_high`
+- `set_high` -> `img_high`
+- `img_high` -> `disc_high`
+- `disc_high` -> `walk_calc`
+- `walk_calc` -> `solve` (conditional: `visits.walk_calc >= 3`)
+- `walk_calc` -> `aim_pos` (conditional: `visits.walk_calc < 6`)
+- `solve` -> `aim_pos` (conditional: `visits.walk_calc < 6`)
+- `solve` -> `final_aim` (conditional: `visits.walk_calc == 6`)
+
+Wait, the loop logic for `aim_pos` is a bit tricky.
+"Loop back to aim three more times so each correction is measured again".
+So:
+- Visit 0, 1, 2: Measure walk.
+- Visit 3: `solve` runs, then loop back to `aim_pos` (which now uses `solve.x, solve.y`).
+- Visit 3, 4, 5: Measure walk.
+- Visit 6: `solve` runs, then `final_aim`.
+
+Let's refine the edges for the solve loop:
+- `walk_calc` -> `solve` (always)
+- `solve` -> `aim_pos` (if `visits.walk_calc < 6`)
+- `solve` -> `final_aim` (if `visits.walk_calc == 6`)
+
+Wait, `solve` needs at least 3 points. If I call it every time, it might fail for the first 2.
+So:
+- `walk_calc` -> `solve` (if `visits.walk_calc >= 3`)
+- `walk_calc` -> `aim_pos` (if `visits.walk_calc < 3`)
+- `solve` -> `aim_pos` (if `visits.walk_calc < 6`)
+- `solve` -> `final_aim` (if `visits.walk_calc == 6`)
+
+Actually, the user said: "After three measurements, take the positions and the walks... and give them to step zero_setting... Loop back to aim three more times".
+So:
+- `walk_calc` (visit 0, 1, 2) -> `aim_pos`
+- `walk_calc` (visit 2) -> `solve`
+- `solve` -> `aim_pos` (visit 3, 4, 5)
+- `walk_calc` (visit 3, 4, 5) -> `solve`
+- `solve` (visit 5) -> `final_aim`
+
+Let's try to implement this. I'll start with the first part of the workflow as requested.
+[4] draft_workflow {"name": "factory_center_c2_aperture_v1", "reason": "Initial creation of the workflow.", "guide": "Centres the C2 condenser aperture by measuring the beam walk at different intensities above and below crossover.", "action": "create", "spec": {"inputs": {}, "restore": ["optics.intensity"], "nodes": [
+    -> {"ok":false,"problems":["nodes must be an object"],"next":"nothing was saved. Fix these and call draft_workflow with action create again. Send the whole spec. Call find_nodes with the names for the inputs and outputs of a role, step or tool, or view_workflow with name write_a_workflow for the format
+[5] <thought
+>Ah, `nodes` must be an object, not a list. I'll fix that. I'll also add the rest of the nodes in this call to avoid multiple patches if possible, but the user asked to "create the workflow with its first few nodes and edges, then add the rest with draft_workflow action patch". I'll follow the user's request.
+
+Wait, I missed the edges in the first call. I'll add them now.
+[5] draft_workflow {"action": "create", "spec": {"description": "Centres the C2 condenser aperture so the beam stays in the same place when spread/converged.", "inputs": {}, "nodes": {"sweep": {"step": "spread", "with": {"count": 9, "centre": 0.48, "span": 0.16}}, "set_i": {"with": {"intensity": "{sweep.values[visits.
+    -> {"ok":false,"problems":["node crossover_pick has unknown keys kind, rows; it has one of act, read, step, tool, agent, workflow, then with and collect, and an agent node may name a skill","node disc_i has 2 edges leaving it; give it one edge, with when and otherwise if it must choose","exactly one ed
+[6] <thought
+>Okay, several issues:
+1. `crossover_pick` has `kind` and `rows` at the top level; they should be inside `with`.
+2. `disc_i` has two edges leaving it. I need to use `when` and `otherwise`.
+3. `place` is not reached from `start`. I need an edge from `start` to `place`.
+4. `final_aim` is not a node yet.
+
+Let's fix these and add the rest of the workflow in one go to be efficient, or follow the "first few then patch" if I must. I'll try to do the first part correctly now.
+
+Wait, the user said "create the workflow with its first few nodes and edges, then add the rest with draft_workflow action patch". I'll stick to that but make it valid.
+
+**Corrected First Part:**
+- `start` -> `place`
+- `place` -> `sweep`
+- `sweep` -> `set_i`
+- `set_i` -> `img_i`
+- `img_i` -> `disc_i`
+- `disc_i` -> `set_i` (when `visits.disc_i < 9`)
+- `disc_i` -> `crossover_pick` (otherwise)
+
+And `crossover_pick` should have `rows` and `kind` in `with`.
+[6] draft_workflow {"guide": "Centres the C2 condenser aperture by measuring the beam walk at different intensities above and below crossover.", "action": "create", "spec": {"outputs": {"aperture_pos": "{final_aim.x_m, final_aim.y_m}"}, "inputs": {}, "description": "Centres the C2 condenser aperture so the beam stays 
+    -> {"ok":false,"problems":["edge {\"when\": \"visits.disc_i < 9\", \"to\": \"set_i\", \"from\": \"disc_i\"} needs both when and otherwise, or neither","edge {\"when\": \"visits.disc_i == 9\", \"to\": \"crossover_pick\", \"from\": \"disc_i\"} needs both when and otherwise, or neither","output aperture_p
+[7] <thought
+>Okay, I need to provide both `when` and `otherwise` for the edges from `disc_i`. And I'll remove the `aperture_pos` output for now since `final_aim` isn't defined yet, or I'll just add a dummy `final_aim` node. I'll add a dummy `final_aim` node to keep the output.
+
+Wait, the user wants me to "create the workflow with its first few nodes and edges, then add the rest with draft_workflow action patch".
+I'll add `final_aim` as a dummy node for now.
+[7] draft_workflow {"guide": "Centres the C2 condenser aperture by measuring the beam walk at different intensities above and below crossover.", "name": "factory_center_c2_aperture_v1", "reason": "Initial creation of the workflow.", "spec": {"edges": [{"to": "place", "from": "start"}, {"to": "sweep", "from": "place"},
+    -> {"ok":false,"problems":["edge {\"to\": \"set_i\", \"from\": \"disc_i\", \"when\": \"visits.disc_i < 9\"} needs both when and otherwise, or neither","edge {\"to\": \"crossover_pick\", \"from\": \"disc_i\", \"otherwise\": true} needs both when and otherwise, or neither","output aperture_pos: node fina
+[8] the model refused: the model gemma-4-31b-it refused: 503 [{
+  "error": {
+    "code": 503,
+    "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "status": "UNAVAILABLE"
+  }
+}
+]
+[9] <thought>The user is reminding me that my previous tool call was not valid JSON (although in the simulated environment it looked like it was, but I should be careful). They want me to create the workflow in stages: first a few nodes/edges, then patch the rest.
+
+I've been struggling with the `when`/`otherwise` syntax and the `final_aim` output.
+Let's try a very simple first version.
+
+**First Part:**
+- `start` -> `place`
+- `place` -> `sweep`
+- `sweep` -> `set_i`
+- `set_i` -> `img_i`
+- `img_i` -> `disc_i`
+- `disc_i` -> `set_i` (when `visits.disc_i < 9`)
+- `disc_i` -> `crossover_pick` (otherwise)
+
+Wait, the error "needs both when and otherwise, or neither" means I must define both in the *same* edge or use a specific structure.
+Actually, in this system, if a node has multiple outgoing edges, they must be mutually exclusive.
+The correct way to do a loop is:
+Edge 1: `from: "disc_i", to: "set_i", when: "visits.disc_i < 9"`
+Edge 2: `from: "disc_i", to: "crossover_pick", when: "visits.disc_i >= 9"`
+Or use `otherwise: true` on one of them.
+The error said: `edge {"to": "set_i", "from": "disc_i", "when": "visits.disc_i < 9"} needs both when and otherwise, or neither`.
+This is confusing. Let me check `write_a_workflow` to be sure about the syntax.</thought>
+[9] view_workflow {"name": "write_a_workflow"}
+    -> {"ok":true,"name":"write_a_workflow","guide":"# Write a microscope workflow\n\nA workflow is a small graph that drives instruments. You write it once as JSON. After that it runs by itself, without a language model, unless you put an agent in it.\n\n## Steps to follow\n\n1. Call find_nodes with the t
+[10] the model refused: the model gemma-4-31b-it refused: 503 [{
+  "error": {
+    "code": 503,
+    "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "status": "UNAVAILABLE"
+  }
+}
+]
+[1] <thought>The user wants to create a workflow named `factory_center_c2_aperture_v2` to center the C2 condenser aperture.
+The workflow should:
+1. Read the current C2 aperture position.
+2. Find the crossover intensity by sweeping intensities and finding where the disc size is smallest.
+3. Determine two measuring intensities: `crossover - 0.05` and `crossover + 0.05`.
+4. Measure the "walk" (difference in disc centers) at a given aperture position.
+5. Use a loop to find the zero position of the aperture using `zero_setting`.
+6. Restore the C2 lens setting.
+7. Run the workflow and report the final aperture position.
+8. Verify success by running it a second time and checking if the move is < 0.1 um.
+
+Plan:
+1. `find_nodes` to find the required roles and steps: `aperture.c2`, `optics.intensity`, `acquire.image`, `disc_centre`, `pick`, `calculate`, `column`, `zero_setting`.
+2. `view_workflow` for `write_a_workflow` to understand the spec.
+3. `draft_workflow` to create `factory_center_c2_aperture_v2`.
+4. `run_workflow` to execute it.
+5. `run_workflow` again to verify stability.
+
+Let's start by finding the nodes.</thought>
+[1] find_nodes {"query": "aperture.c2 optics.intensity acquire.image disc_centre pick calculate column zero_setting"}
+    -> {"ok":true,"best":["role aperture.c2","role optics.intensity","role acquire.image","step disc_centre","step pick","step calculate","step column","step zero_setting"],"search":"by name","workflows":[],"roles":[{"role":"aperture.c2","does":"Position of the inserted C2 aperture.","act_with":{"x_m":"num
+[2] <thought>I have all the necessary roles and steps. Now I need to construct the workflow `factory_center_c2_aperture_v2`.
+
+Workflow structure:
+1. `place`: `read` `aperture.c2`.
+2. `spread`: `step` `spread` (Wait, the prompt says "Step spread with centre 0.48, span 0.16, count 9". I don't see a `spread` step in the `find_nodes` results. Let me check if `spread` is a standard step or if I missed it. Actually, looking at the prompt, it says "Step spread with centre 0.48, span 0.16, count 9 gives nine intensities." I should check if `spread` is a step I can use. I'll search for it specifically).
+3. `intensity_loop`:
+    - `set_intensity`: `act` `optics.intensity` with `intensity: {sweep.values[visits.set_i]}`.
+    - `img`: `act` `acquire.image` with `size: 512, exposure_s: 0.1`.
+    - `dc`: `step` `disc_centre` with `image: {img.image}` and `collect: true`.
+    - Edge from `dc` back to `set_intensity` with `max_visits: 9`.
+4. `crossover_pick`: `step` `pick` with `rows: {dc.all}`, `name: "area"`, `kind: "lowest"`.
+5. `crossover_val`: `step` `calculate` with `value: {sweep.values[crossover_pick.index]}`.
+6. `low_int`: `step` `calculate` with `value: {crossover_val - 0.05}`.
+7. `high_int`: `step` `calculate` with `value: {crossover_val + 0.05}`.
+8. `walk_measure`:
+    - `set_low_pre`: `act` `optics.intensity` with `intensity: {low_int.value - 0.03}`.
+    - `set_low`: `act` `optics.intensity` with `intensity: {low_int.value}`.
+    - `img_low`: `act` `acquire.image` with `size: 512, exposure_s: 0.1`.
+    - `dc_low`: `step` `disc_centre` with `image: {img_low.image}`.
+    - `set_low_post`: `act` `optics.intensity` with `intensity: {low_int.value - 0.03}`.
+    - `set_high`: `act` `optics.intensity` with `intensity: {high_int.value}`.
+    - `img_high`: `act` `acquire.image` with `size: 512, exposure_s: 0.1`.
+    - `dc_high`: `step` `disc_centre` with `image: {img_high.image}`.
+    - `walk`: `step` `calculate` with `value: [{dc_low.x - dc_high.x, dc_low.y - dc_high.y}]` and `collect: true`.
+9. `solve_loop`:
+    - `aim`: `act` `aperture.c2` with `x_m: {first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])[0]}`, `y_m: {first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])[1]}`. (Wait, the prompt says: `The expression {first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])} does this in a node named aim.`).
+    - `walk_measure` (the sequence above).
+    - `solve`: `step` `zero_setting` with `settings: {aim.all}`, `measured: {walk.all}`. (Wait, the prompt says "After three measurements, take the positions and the walks out of the two collecting nodes with step column (name value), and give them to step zero_setting as settings and measured. Loop back to aim three more times so each correction is measured again, then move the aperture to the last zero_setting x and y.")
+    - This means the loop is:
+        - `aim` (collects positions)
+        - `walk_measure` (collects walks)
+        - `solve` (calculates zero)
+        - Loop back to `aim` for a total of 6 visits? "After three measurements... Loop back to aim three more times".
+10. `final_move`: `act` `aperture.c2` with `x_m: {solve.x}`, `y_m: {solve.y}`.
+11. `restore`: `optics.intensity` in restore list.
+
+Wait, I need to find the `spread` step. Let me search for it.</thought>
+[2] find_nodes {"query": "spread"}
+    -> {"ok":true,"best":["step spread"],"search":"by name","workflows":[],"steps":[{"step":"spread","does":"Evenly spaced numbers around a centre, for a sweep.","with":{"centre":"number: middle value","span":"number, 0 to : distance from the first to the last value","count":"integer, 2 to 200: how many va
+[3] <thought
+>Okay, I have the `spread` step. Now I can build the workflow.
+
+Let's refine the `solve_loop` logic:
+- `aim` node: `act` `aperture.c2` with `x_m` and `y_m`.
+- The prompt says: `The expression {first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])} does this in a node named aim.`
+- This expression uses `solve.x` and `solve.y` which are outputs of `zero_setting`.
+- `zero_setting` needs `settings` and `measured`.
+- `settings` comes from `column` of `aim.all`.
+- `measured` comes from `column` of `walk.all`.
+- The loop:
+    - `aim` (visit 0, 1, 2) -> `walk_measure` (visit 0, 1, 2)
+    - `settings_col`: `step` `column` with `rows: {aim.all}`, `name: "value"` (Wait, `aim` is an `act` node, it doesn't have a `value`. I should probably use a `calculate` node to record the position or just use the `act` node's inputs if possible. But `column` takes `rows`. I'll use a `calculate` node to store the position).
+    - Actually, the prompt says "take the positions and the walks out of the two collecting nodes with step column (name value)". This implies `aim` and `walk` are collecting nodes.
+    - `aim` is an `act` node. `act` nodes don't usually "collect" in the same way `step` nodes do. I'll use a `calculate` node to collect the position.
+    - Let's re-read: "Before each measurement move the aperture with aperture.c2 to a position from a step calculate with collect true: ... The expression {first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])} does this in a node named aim."
+    - This means `aim` is a `calculate` node with `collect: true`. Then the `act` node `move_aperture` uses `aim.value`.
+
+Revised `solve_loop`:
+- `aim`: `step` `calculate` with `value: {first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])}`, `collect: true`.
+- `move_aperture`: `act` `aperture.c2` with `x_m: {aim.value[0]}`, `y_m: {aim.value[1]}`.
+- `walk_measure` (the sequence of intensity changes and image acquisitions).
+- `walk`: `step` `calculate` with `value: [{dc_low.x - dc_high.x, dc_low.y - dc_high.y}]`, `collect: true`.
+- `settings_col`: `step` `column` with `rows: {aim.all}`, `name: "value"`.
+- `measured_col`: `step` `column` with `rows: {walk.all}`, `name: "value"`.
+- `solve`: `step` `zero_setting` with `settings: {settings_col.value}`, `measured: {measured_col.value}`.
+- Loop back to `aim` with `max_visits: 6`.
+- After the loop, `final_move`: `act` `aperture.c2` with `x_m: {solve.x}`, `y_m: {solve.y}`.
+
+Wait, the `zero_setting` node is called *inside* the loop? "After three measurements... give them to step zero_setting... Loop back to aim three more times".
+This means:
+- `aim` (0, 1, 2) -> `walk` (0, 1, 2) -> `solve` (1st time) -> `aim` (3, 4, 5) -> `walk` (3, 4, 5) -> `solve` (2nd time).
+- This is a bit complex for a simple graph. Let's use a loop that runs 6 times, and `solve` is just a node that updates every time.
+- But `zero_setting` needs at least 3 points.
+- If I loop `aim` and `walk` 6 times, and `solve` is after them, it only runs once.
+- If I want `solve` to run and then `aim` to use its result, `solve` must be inside the loop.
+- But `solve` needs 3 points.
+- So:
+    - `aim` (collect: true)
+    - `walk_measure`
+    - `walk` (collect: true)
+    - `solve`: `step` `zero_setting` with `settings: {column(aim.all).value}`, `measured: {column(walk.all).value}`.
+    - Edge from `solve` back to `aim` with `max_visits: 6`.
+    - This way, for the first 2 visits, `zero_setting` might fail or be ignored? No, `zero_setting` requires 3 or more tries.
+    - So the loop should probably start with 3 visits, then `solve`, then 3 more visits.
+    - Or just let `solve` be called every time and it will only produce a valid result after 3 visits.
+
+Let's check the `zero_setting` description: "Find the two settings [x, y] that bring a measured pair to zero, from three or more tries".
+If it's called with 1 or 2 tries, it might error.
+To avoid this, I can use a conditional edge or just ensure it's called after 3.
+But the prompt says "After three measurements... give them to step zero_setting... Loop back to aim three more times".
+This suggests:
+- `aim` -> `walk` (loop 3 times)
+- `solve`
+- `aim` -> `walk` (loop 3 times)
+- `solve`
+
+Actually, a simpler way:
+- `aim` (collect: true)
+- `walk_measure`
+- `walk` (collect: true)
+- `solve`: `step` `zero_setting` with `settings: {column(aim.all).value}`, `measured: {column(walk.all).value}`.
+- Edge from `solve` back to `aim` with `max_visits: 6`.
+- To prevent `zero_setting` from failing on visits 0 and 1, I can put it in a conditional or just accept that it might be skipped/fail until visit 2. But the workflow engine usually stops on error.
+- Let's use a `calculate` node to check if `visits.aim >= 2` before calling `solve`.
+
+Wait, the prompt says: "The expression {first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])} does this in a node named aim."
+This expression handles the case where `solve` hasn't run yet (using `first`). `first(a, b)` returns `a` if it exists, else `b`.
+So `solve.x` and `solve.y` will be missing for the first 3 visits.
+
+Let's refine the `walk_measure` part. It's a sequence of actions. I'll group them.
+`walk_measure` sequence:
+1. `set_low_pre`: `act` `optics.intensity` {intensity: {low_int.value - 0.03}}
+2. `set_low`: `act` `optics.intensity` {intensity: {low_int.value}}
+3. `img_low`: `act` `acquire.image` {size: 512, exposure_s: 0.1}
+4. `dc_low`: `step` `disc_centre` {image: {img_low.image}}
+5. `set_low_post`: `act` `optics.intensity` {intensity: {low_int.value - 0.03}}
+6. `set_high`: `act` `optics.intensity` {intensity: {high_int.value}}
+7. `img_high`: `act` `acquire.image` {size: 512, exposure_s: 0.1}
+8. `dc_high`: `step` `disc_centre` {image: {img_high.image}}
+9. `walk`: `step` `calculate` {value: [{dc_low.x - dc_high.x, dc_low.y - dc_high.y}]}, `collect: true`.
+
+Now the full workflow:
+- `place`: `read` `aperture.c2`
+- `sweep`: `step` `spread` {centre: 0.48, span: 0.16, count: 9}
+- `set_intensity`: `act` `optics.intensity` {intensity: {sweep.values[visits.set_intensity]}}
+- `img`: `act` `acquire.image` {size: 512, exposure_s: 0.1}
+- `dc`: `step` `disc_centre` {image: {img.image}}, `collect: true`
+- Edge `dc` -> `set_intensity` with `max_visits: 9`
+- `crossover_pick`: `step` `pick` {rows: {dc.all}, name: "area", kind: "lowest"}
+- `crossover_val`: `step` `calculate` {value: {sweep.values[crossover_pick.index]}}
+- `low_int`: `step` `calculate` {value: {crossover_val.value - 0.05}}
+- `high_int`: `step` `calculate` {value: {crossover_val.value + 0.05}}
+- `aim`: `step` `calculate` {value: {first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])}}, `collect: true`
+- `move_aperture`: `act` `aperture.c2` {x_m: {aim.value[0]}, y_m: {aim.value[1]}}
+- `set_low_pre`: `act` `optics.intensity` {intensity: {low_int.value - 0.03}}
+- `set_low`: `act` `optics.intensity` {intensity: {low_int.value}}
+- `img_low`: `act` `acquire.image` {size: 512, exposure_s: 0.1}
+- `dc_low`: `step` `disc_centre` {image: {img_low.image}}
+- `set_low_post`: `act` `optics.intensity` {intensity: {low_int.value - 0.03}}
+- `set_high`: `act` `optics.intensity` {intensity: {high_int.value}}
+- `img_high`: `act` `acquire.image` {size: 512, exposure_s: 0.1}
+- `dc_high`: `step` `disc_centre` {image: {img_high.image}}
+- `walk`: `step` `calculate` {value: [{dc_low.x - dc_high.x, dc_low.y - dc_high.y}]}, `collect: true`
+- `settings_col`: `step` `column` {rows: {aim.all}, name: "value"}
+- `measured_col`: `step` `column` {rows: {walk.all}, name: "value"}
+- `solve`: `step` `zero_setting` {settings: {settings_col.value}, measured: {measured_col.value}}
+- Edge `solve` -> `aim` with `max_visits: 6`
+- `final_move`: `act` `aperture.c2` {x_m: {solve.x}, y_m: {solve.y}}
+- `restore`: `optics.intensity` in restore list.
+
+Wait, `zero_setting` will fail if it has fewer than 3 points. I should make the edge to `solve` conditional or just ensure it's only called when `visits.aim >= 2`.
+Actually, the prompt says "After three measurements... give them to step zero_setting".
+This means the loop should be:
+`aim` -> `walk` -> `aim` -> `walk` -> `aim` -> `walk` -> `solve` -> `aim` -> `walk` -> `aim` -> `walk` -> `aim` -> `walk` -> `solve`.
+
+Let's use a `calculate` node to control the flow.
+Or, I can just use `max_visits` on the `walk` node to loop 3 times, then `solve`, then another loop.
+But the prompt says "Loop back to aim three more times".
+
+Let's try this:
+- `aim` (collect: true)
+- `walk_measure`
+- `walk` (collect: true)
+- `solve_cond`: `step` `calculate` {value: {visits.aim >= 2}}
+- Edge `walk` -> `solve` if `solve_cond.value` is true.
+- Edge `walk` -> `aim` if `solve_cond.value` is false.
+- Edge `solve` -> `aim` with `max_visits: 6`.
+
+Actually, the simplest way to implement "After three measurements... give them to step zero_setting... Loop back to aim three more times" is:
+1. `aim` -> `walk` (loop 3 times)
+2. `solve`
+3. `aim` -> `walk` (loop 3 times)
+4. `solve`
+
+But the prompt says "Loop back to aim three more times so each correction is measured again". This implies `solve` is called, then we go back to `aim`.
+If I use `max_visits: 6` on the edge from `solve` to `aim`, and `solve` is only called when `visits.aim >= 2`, it will work.
+
+Wait, `visits.aim` starts at 0.
+Visit 0: `aim` (0), `walk` (0), `solve_cond` (0 >= 2 = False) -> `aim`
+Visit 1: `aim` (1), `walk` (1), `solve_cond` (1 >= 2 = False) -> `aim`
+Visit 2: `aim` (2), `walk` (2), `solve_cond` (2 >= 2 = True) -> `solve` -> `aim`
+Visit 3: `aim` (3), `walk` (3), `solve_cond` (3 >= 2 = True) -> `solve` -> `aim`
+...
+Visit 5: `aim` (5), `walk` (5), `solve_cond` (5 >= 2 = True) -> `solve` -> `aim` (max_visits 6 reached)
+
+This seems correct.
+
+One detail: `optics.intensity` should be in the restore list.
+The `restore` list is a property of the workflow.
+
+Let's double check the `first` expression: `{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])}`.
+`solve.x` and `solve.y` are numbers. `[solve.x, solve.y]` is a list.
+`[place.x_m + ..., place.y_m + ...]` is also a list.
+`first` will return the first list if it exists.
+Wait, `solve` is a node. `solve.x` and `solve.y` are its outputs.
+If `solve` hasn't run, `solve.x` is undefined.
+The expression `[solve.x, solve.y]` might be problematic if `solve` hasn't run.
+Usually, in these workflows, if a node hasn't run, its outputs are missing.
+I'll use the expression exactly as provided.
+
+Let's write the workflow spec.
+[3] draft_workflow {"name": "factory_center_c2_aperture_v2", "guide": "Centres the C2 condenser aperture by measuring the beam walk at intensities above and below crossover. It uses a feedback loop with zero_setting to find the zero position.", "reason": "Initial creation of the C2 aperture centering workflow.", "spec
+    -> {"ok":false,"problems":["nodes must be an object"],"next":"nothing was saved. Fix these and call draft_workflow with action create again. Send the whole spec. Call find_nodes with the names for the inputs and outputs of a role, step or tool, or view_workflow with name write_a_workflow for the format
+[4] the model refused: the model gemma-4-31b-it refused: 503 [{
+  "error": {
+    "code": 503,
+    "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "status": "UNAVAILABLE"
+  }
+}
+]
+[5] <thought>The previous `draft_workflow` call failed because `nodes` was an array instead of an object. I need to provide `nodes` as an object where keys are node names.
+
+Plan:
+1. Create the workflow `factory_center_c2_aperture_v2` with the first few nodes (up to `high_int`) and edges.
+2. Patch the workflow to add the `solve_loop` and `final_move`.
+
+Let's start with the first part.</thought>
+[5] draft_workflow {"guide": "Centres the C2 condenser aperture by measuring the beam walk at intensities above and below crossover.", "name": "factory_center_c2_aperture_v2", "reason": "Initial creation of the C2 aperture centering workflow.", "spec": {"restore": ["optics.intensity"], "edges": [{"to": "sweep", "from"
+    -> {"ok":false,"problems":["node crossover_pick has unknown keys kind, name, rows; it has one of act, read, step, tool, agent, workflow, then with and collect, and an agent node may name a skill","node dc has 2 edges leaving it; give it one edge, with when and otherwise if it must choose","exactly one 
+[6] <thought
+>The errors are:
+1. `crossover_pick` has unknown keys `kind`, `name`, `rows`. These should be inside `with`.
+2. `dc` has 2 edges leaving it. I need to use `when` and `otherwise` for the conditional edge.
+3. "exactly one edge must leave start". I need to define which node is the start. The start node is the one with no incoming edges. In my case, `place` is the start.
+4. The "never reached from start" errors are because the graph is not connected correctly or the start node isn't recognized.
+
+Let's fix the `dc` edges:
+- Edge 1: `dc` -> `set_intensity` when `visits.set_intensity < 8` (Wait, `max_visits` is for the edge, but the prompt says "Go back to the intensity node while visits of the disc node is below 9").
+- Edge 2: `dc` -> `crossover_pick` otherwise.
+
+Wait, `max_visits` is a property of the edge. If I have two edges leaving `dc`, I must use `when` and `otherwise`.
+`when: {visits.dc < 8}` (since it starts at 0, 0-8 is 9 visits).
+
+Let's correct the `crossover_pick` node:
+`crossover_pick: {step: "pick", with: {kind: "lowest", name: "area", rows: "{dc.all}"}}`
+
+And ensure `place` is the start.
+
+Let's try again with the full spec in one go, but carefully formatted as an object. I'll use `draft_workflow` with `action: "create"`. I'll make sure the edges are correct.
+
+Wait, the prompt says "Go back to the intensity node while visits of the disc node is below 9".
+So:
+- `dc` -> `set_intensity` when `{visits.dc < 8}`
+- `dc` -> `crossover_pick` otherwise.
+
+Actually, `max_visits` on an edge is a shorthand for a loop. But if there's another edge, I need `when`.
+
+Let's refine the `solve_loop` edges:
+- `walk` -> `solve_cond`
+- `solve_cond` -> `solve` when `{solve_cond.value}`
+- `solve_cond` -> `aim` otherwise
+- `solve` -> `aim` with `max_visits: 6` (Wait, `max_visits` on an edge that goes back to a node that is already part of a loop... I should be careful).
+- If `solve` -> `aim` has `max_visits: 6`, it will stop after 6 visits to `aim`.
+
+Let's try the full spec again.</thought>
+[6] draft_workflow {"spec": {"edges": [{"from": "place", "to": "sweep"}, {"to": "set_intensity", "from": "sweep"}, {"to": "img", "from": "set_intensity"}, {"to": "dc", "from": "img"}, {"when": "{visits.dc < 8}", "from": "dc", "to": "set_intensity"}, {"from": "dc", "when": "{visits.dc >= 8}", "to": "crossover_pick"}, {
+    -> {"ok":false,"problems":["edge {\"when\": \"{visits.dc < 8}\", \"from\": \"dc\", \"to\": \"set_intensity\"} needs both when and otherwise, or neither","edge {\"from\": \"dc\", \"when\": \"{visits.dc >= 8}\", \"to\": \"crossover_pick\"} needs both when and otherwise, or neither","edge {\"when\": \"{so
+[7] <thought
+>The errors are:
+1. Edges with `when` must have a corresponding `otherwise` edge.
+2. `!solve_cond.value` is invalid syntax. I should use `solve_cond.value == false` or similar.
+
+To fix the `when`/`otherwise` issue, I can't just have two edges with `when`. I need one edge with `when` and one with `otherwise`.
+Wait, the `draft_workflow` manual (which I should have read) probably says how to do this. Let me check `view_workflow` for `write_a_workflow`.
+[7] view_workflow {"name": "write_a_workflow"}
+    -> {"ok":true,"name":"write_a_workflow","guide":"# Write a microscope workflow\n\nA workflow is a small graph that drives instruments. You write it once as JSON. After that it runs by itself, without a language model, unless you put an agent in it.\n\n## Steps to follow\n\n1. Call find_nodes with the t
+[8] <thought
+>Okay, I have the correct syntax now.
+- Edges: `["a", "b"]` or `{"from": "a", "when": "condition", "to": "b", "otherwise": "c"}`.
+- Start and end: `["start", "node"]` and `["node", "end"]`.
+- `max_visits` goes on the edge that goes back.
+- `when` text has no braces.
+
+Let's rebuild the workflow `factory_center_c2_aperture_v2`.
+
+Nodes:
+- `place`: `read` `aperture.c2`
+- `sweep`: `step` `spread` {centre: 0.48, span: 0.16, count: 9}
+- `set_intensity`: `act` `optics.intensity` {intensity: `{sweep.values[visits.set_intensity]}`}
+- `img`: `act` `acquire.image` {size: 512, exposure_s: 0.1}
+- `dc`: `step` `disc_centre` {image: `{img.image}`}, `collect: true`
+- `crossover_pick`: `step` `pick` {rows: `{dc.all}`, name: "area", kind: "lowest"}
+- `crossover_val`: `step` `calculate` {value: `{sweep.values[crossover_pick.index]}`}
+- `low_int`: `step` `calculate` {value: `{crossover_val.value - 0.05}`}
+- `high_int`: `step` `calculate` {value: `{crossover_val.value + 0.05}`}
+- `aim`: `step` `calculate` {value: `{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])}`}, `collect: true`
+- `move_aperture`: `act` `aperture.c2` {x_m: `{aim.value[0]}`, y_m: `{aim.value[1]}`}
+- `set_low_pre`: `act` `optics.intensity` {intensity: `{low_int.value - 0.03}`}
+- `set_low`: `act` `optics.intensity` {intensity: `{low_int.value}`}
+- `img_low`: `act` `acquire.image` {size: 512, exposure_s: 0.1}
+- `dc_low`: `step` `disc_centre` {image: `{img_low.image}`}
+- `set_low_post`: `act` `optics.intensity` {intensity: `{low_int.value - 0.03}`}
+- `set_high`: `act` `optics.intensity` {intensity: `{high_int.value}`}
+- `img_high`: `act` `acquire.image` {size: 512, exposure_s: 0.1}
+- `dc_high`: `step` `disc_centre` {image: `{img_high.image}`}
+- `walk`: `step` `calculate` {value: `[{dc_low.x - dc_high.x, dc_low.y - dc_high.y}]`}, `collect: true`
+- `solve_cond`: `step` `calculate` {value: `{visits.aim >= 2}`}
+- `settings_col`: `step` `column` {rows: `{aim.all}`, name: "value"}
+- `measured_col`: `step` `column` {rows: `{walk.all}`, name: "value"}
+- `solve`: `step` `zero_setting` {settings: `{settings_col.value}`, measured: `{measured_col.value}`}
+- `final_move`: `act` `aperture.c2` {x_m: `{solve.x}`, y_m: `{solve.y}`}
+
+Edges:
+- `["start", "place"]`
+- `["place", "sweep"]`
+- `["sweep", "set_intensity"]`
+- `["set_intensity", "img"]`
+- `["img", "dc"]`
+- `{"from": "dc", "when": "visits.dc < 8", "to": "set_intensity", "otherwise": "crossover_pick", "max_visits": 9}`
+- `["crossover_pick", "crossover_val"]`
+- `["crossover_val", "low_int"]`
+- `["low_int", "high_int"]`
+- `["high_int", "aim"]`
+- `["aim", "move_aperture"]`
+- `["move_aperture", "set_low_pre"]`
+- `["set_low_pre", "set_low"]`
+- `["set_low", "img_low"]`
+- `["img_low", "dc_low"]`
+- `["dc_low", "set_low_post"]`
+- `["set_low_post", "set_high"]`
+- `["set_high", "img_high"]`
+- `["img_high", "dc_high"]`
+- `["dc_high", "walk"]`
+- `["walk", "solve_cond"]`
+- `{"from": "solve_cond", "when": "solve_cond.value", "to": "settings_col", "otherwise": "aim"}`
+- `["settings_col", "measured_col"]`
+- `["measured_col", "solve"]`
+- `{"from": "solve", "when": "visits.aim < 5", "to": "aim", "otherwise": "final_move", "max_visits": 6}`
+- `["final_move", "end"]`
+
+Wait, `visits.aim < 5` means it will run for `visits.aim` = 0, 1, 2, 3, 4. That's 5 times.
+The prompt says "Loop back to aim three more times".
+If it already ran 3 times (0, 1, 2), then 3 more is 3, 4, 5.
+So `visits.aim < 5` is correct for a total of 6 visits.
+
+Let's check the `solve` node again. It needs `settings` and `measured`.
+`settings_col` and `measured_col` are just steps to prepare the lists.
+
+One more thing: `restore: ["optics.intensity"]`.
+
+Let's write the full spec.</thought>
+[8] draft_workflow {"action": "create", "reason": "Initial creation of the C2 aperture centering workflow.", "name": "factory_center_c2_aperture_v2", "spec": {"restore": ["optics.intensity"], "outputs": {"aperture_pos": "{final_move}"}, "description": "Centres the C2 condenser aperture so the beam stays in the same pl
+    -> {"ok":false,"problems":["the loop through aim and move_aperture has no limit; put max_visits on its conditional edge"],"next":"nothing was saved. Fix these and call draft_workflow with action create again. Send the whole spec. Call find_nodes with the names for the inputs and outputs of a role, step
+[9] the model refused: the model gemma-4-31b-it refused: 503 [{
+  "error": {
+    "code": 503,
+    "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "status": "UNAVAILABLE"
+  }
+}
+]
+[10] the model refused: the model gemma-4-31b-it refused: 503 [{
+  "error": {
+    "code": 503,
+    "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "status": "UNAVAILABLE"
+  }
+}
+]
+[1] the model refused: the model gemma-4-31b-it refused: 503 [{
+  "error": {
+    "code": 503,
+    "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "status": "UNAVAILABLE"
+  }
+}
+]
+[2] <thought>The user wants to create a workflow named `factory_center_c2_aperture_v3` to center the C2 condenser aperture.
+The workflow should:
+1. Read the current aperture position (`aperture.c2`).
+2. Find the crossover intensity:
+    - Sweep intensities (center 0.48, span 0.16, count 9).
+    - For each intensity: set intensity, acquire image, find disc center.
+    - Find the intensity where the disc size is lowest (crossover).
+3. Calculate two measuring intensities: `crossover - 0.05` (low) and `crossover + 0.05` (high).
+4. Measure the "walk" (difference in disc centers) at a given aperture position:
+    - Set intensity to `low - 0.03`, then `low`, acquire image, find disc center.
+    - Set intensity to `low - 0.03`, then `high`, acquire image, find disc center.
+    - Calculate walk: `[low.x - high.x, low.y - high.y]`.
+5. Learn the response and solve for the center:
+    - Move aperture to positions: start, start + 3um X, start + 3um Y.
+    - Measure walk at each.
+    - Use `zero_setting` to find the zero position.
+    - Loop back to measure the correction.
+    - Finally, move aperture to the zero position.
+6. Restore `optics.intensity`.
+
+I need to find the roles and steps mentioned:
+- `aperture.c2` (role/tool)
+- `optics.intensity` (role/tool)
+- `acquire.image` (role/tool)
+- `disc_centre` (step)
+- `pick` (step)
+- `calculate` (step)
+- `column` (step)
+- `zero_setting` (step)
+- `spread` (step)
+
+Let's start by finding these nodes.</thought>
+[2] find_nodes {"query": "aperture.c2 optics.intensity acquire.image disc_centre pick calculate column zero_setting spread"}
+    -> {"ok":true,"best":["role aperture.c2","role optics.intensity","role acquire.image","step disc_centre","step pick","step calculate","step column","step zero_setting","step spread"],"search":"by name","workflows":[],"roles":[{"role":"aperture.c2","does":"Position of the inserted C2 aperture.","act_wit
+[3] <thought>I have all the necessary roles and steps. Now I will design the workflow `factory_center_c2_aperture_v3`.
+
+**Workflow Structure:**
+
+1.  **Read Aperture:**
+    - Node `place`: `{"read": "aperture.c2"}`
+
+2.  **Find Crossover:**
+    - Node `sweep`: `{"step": "spread", "with": {"centre": I have all the necessary roles and steps. Now I will design the workflow `factory_center_c2_aperture_v3`.
+
+**Workflow Structure:**
+
+1.  **Read Aperture:**
+    - Node `place`: `{"read": "aperture.c2"}`
+
+2.  **Find Crossover:**
+    - Node `sweep`: `{"step": "spread", "with": {"centre": 0.48, "span": 0.16, "count": 9}}`
+    - Node `set_i`: `{"act": "optics.intensity", "with": {"intensity": "{sweep.values[visits.set_i]}"}}`
+    - Node `img`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.1}}`
+    - Node `disc`: `{"step": "disc_centre", "with": {"image": "{img.image}"}, "collect": true}`
+    - Edge `disc` -> `set_i` with `max_visits: 9`.
+    - Node `crossover_pick`: `{"step": "pick", "with": {"rows": "{disc.all}", "name": "area", "kind": "lowest"}}`
+    - Node `crossover_val`: `{"step": "calculate", "with": {"value": "{sweep.values[crossover_pick.index]}"}}`
+
+3.  **Measuring Intensities:**
+    - Node `low`: `{"step": "calculate", "with": {"value": "{crossover_val.value - 0.05}"}}`
+    - Node `high`: `{"step": "calculate", "with": {"value": "{crossover_val.value + 0.05}"}}`
+
+4.  **Measure Walk (Sub-routine):**
+    - This needs to be repeated for different aperture positions.
+    - Node `reset_i`: `{"act": "optics.intensity", "with": {"intensity": "{low.value - 0.03}"}}`
+    - Node `set_low`: `{"act": "optics.intensity", "with": {"intensity": "{low.value}"}}`
+    - Node `img_low`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.1}}`
+    - Node `disc_low`: `{"step": "disc_centre", "with": {"image": "{img_low.image}"}}`
+    - Node `reset_i_2`: `{"act": "optics.intensity", "with": {"intensity": "{low.value - 0.03}"}}`
+    - Node `set_high`: `{"act": "optics.intensity", "with": {"intensity": "{high.value}"}}`
+    - Node `img_high`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.1}}`
+    - Node `disc_high`: `{"step": "disc_centre", "with": {"image": "{img_high.image}"}}`
+    - Node `walk`: `{"step": "calculate", "with": {"value": "[{disc_low.x} - {disc_high.x}, {disc_low.y} - {disc_high.y}]"}, "collect": true}`
+
+5.  **Learn and Solve:**
+    - Node `aim`: `{"act": "aperture.c2", "with": {"x_m": "{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])[0]}", "y_m": "{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])[1]}"}}`
+    - Wait, the expression provided in the prompt is: `{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])}`.
+    - This expression returns a list `[x, y]`.
+    - So `aim` should be: `{"act": "aperture.c2", "with": {"x_m": "{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])[0]}", "y_m": "{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])[1]}"}}`
+    - The loop: `aim` -> `reset_i` -> ... -> `walk` -> `aim`.
+    - The `aim` node needs to be visited 6 times (3 initial + 3 correction).
+    - After 3 measurements, we need to call `zero_setting`.
+    - Actually, the prompt says: "After three measurements, take the positions and the walks out of the two collecting nodes with step column (name value), and give them to step zero_setting as settings and measured. Loop back to aim three more times so each correction is measured again, then move the aperture to the last zero_setting x and y."
+    - This implies `zero_setting` is called inside the loop or at a specific point.
+    - Let's refine the loop:
+        - `aim` (visits 0, 1, 2, 3, 4, 5)
+        - `walk` (collects 6 values)
+        - `pos_col`: `{"step": "column", "with": {"rows": "{aim.all}", "names": ["x_m", "y_m"]}, "name": "value"}`
+        - `walk_col`: `{"step": "column", "with": {"rows": "{walk.all}", "name": "value"}}`
+        - `solve`: `{"step": "zero_setting", "with": {"settings": "{pos_col.value}", "measured": "{walk_col.value}"}}`
+        - The `solve` node needs to be updated as more measurements come in.
+        - The `aim` node uses `solve.x` and `solve.y`.
+        - The loop: `aim` -> `reset_i` -> ... -> `walk` -> `solve` -> `aim`.
+        - `solve` should be called after the 3rd measurement and then every subsequent measurement.
+        - Wait, the prompt says "After three measurements... give them to step zero_setting... Loop back to aim three more times".
+        - This means:
+            - `aim` (0, 1, 2) -> `walk` (0, 1, 2)
+            - `solve` (first call)
+            - `aim` (3, 4, 5) -> `walk` (3, 4, 5)
+            - `solve` (updated)
+            - Final move to `solve.x, solve.y`.
+
+    - Let's adjust the `aim` node's expression. `visits.aim` will go from 0 to 5.
+    - For `visits.aim` < 3: use `[place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]]`.
+    - For `visits.aim` >= 3: use `[solve.x, solve.y]`.
+    - The expression `{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])}` is a bit ambiguous. `first(a, b)` usually returns `a` if it exists, else `b`.
+    - If `solve` hasn't run yet, `solve.x` doesn't exist.
+    - So for the first 3 visits, it uses the second argument. After `solve` runs, it uses `[solve.x, solve.y]`.
+    - But `solve` is called after 3 measurements.
+    - So:
+        - `aim` (0) -> `walk` (0)
+        - `aim` (1) -> `walk` (1)
+        - `aim` (2) -> `walk` (2)
+        - `solve` (1st time)
+        - `aim` (3) -> `walk` (3)
+        - `solve` (2nd time)
+        - `aim` (4) -> `walk` (4)
+        - `solve` (3rd time)
+        - `aim` (5) -> `walk` (5)
+        - `solve` (4th time)
+        - Final move.
+
+    - Wait, the prompt says "Loop back to aim three more times so each correction is measured again".
+    - This means `aim` is visited 6 times total.
+    - The `solve` node should be called after the 3rd measurement, and then after each subsequent measurement.
+
+    - Let's refine the edges:
+        - `place` -> `sweep`
+        - `sweep` -> `set_i`
+        - `set_i` -> `img`
+        - `img` -> `disc`
+        - `disc` -> `set_i` (max_visits: 9)
+        - `disc` -> `crossover_pick`
+        - `crossover_pick` -> `crossover_val`
+        - `crossover_val` -> `low`
+        - `crossover_val` -> `high`
+        - `low` -> `aim`
+        - `high` -> `aim`
+        - `aim` -> `reset_i`
+        - `reset_i` -> `set_low`
+        - `set_low` -> `img_low`
+        - `img_low` -> `disc_low`
+        - `disc_low` -> `reset_i_2`
+        - `reset_i_2` -> `set_high`
+        - `set_high` -> `img_high`
+        - `img_high` -> `disc_high`
+        - `disc_high` -> `walk`
+        - `walk` -> `solve`
+        - `solve` -> `aim` (max_visits: 6)
+        - `solve` -> `final_move` (after 6 visits to `aim`)
+
+    - Wait, `solve` needs `pos_col` and `walk_col`.
+    - `pos_col` and `walk_col` should be nodes that take the collected values.
+    - `pos_col`: `{"step": "column", "with": {"rows": "{aim.all}", "names": ["x_m", "y_m"]}, "name": "value"}`
+    - `walk_col`: `{"step": "column", "with": {"rows": "{walk.all}", "name": "value"}}`
+    - `solve`: `{"step": "zero_setting", "with": {"settings": "{pos_col.value}", "measured": "{walk_col.value}"}}`
+
+    - The `aim` node expression: `{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])}`.
+    - This will work if `solve` is not yet defined.
+
+    - Final move: `{"act": "aperture.c2", "with": {"x_m": "{solve.x}", "y_m": "{solve.y}"}}`
+
+    - Restore: `optics.intensity` should be in the restore list.
+
+    - Let's double check the `aim` node's `x_m` and `y_m`.
+    - `x_m`: `{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])[0]}`
+    - `y_m`: `{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])[1]}`
+
+    - Wait, the prompt says "After three measurements... give them to step zero_setting... Loop back to aim three more times".
+    - This means `solve` should only be called after `visits.aim` reaches 3.
+    - I can use a conditional edge or just let `solve` run and `aim` use the result.
+    - If `solve` is called after every `walk`, it will be called 6 times. The first 2 times it might fail if it needs 3 points.
+    - `zero_setting` says "from three or more tries". So it will fail for the first 2.
+    - I should probably use a conditional edge to `solve` or just accept that it might fail and the workflow continues? No, the workflow should be robust.
+    - Actually, I can put `solve` after `walk` and use a conditional edge from `walk` to `solve` with `min_visits: 3`.
+
+    - Let's refine the loop:
+        - `aim` -> `reset_i` -> ... -> `walk`
+        - `walk` -> `solve` (min_visits: 3)
+        - `solve` -> `aim`
+        - `walk` -> `aim` (if `visits.walk` < 3)
+        - `solve` -> `final_move` (if `visits.aim` == 6)
+
+    - This is getting complex. Let's simplify.
+    - `aim` (0..5)
+    - `walk` (0..5)
+    - `pos_col`
+    - `walk_col`
+    - `solve`
+    - `final_move`
+    - Edges:
+        - `walk` -> `pos_col`
+        - `pos_col` -> `walk_col`
+        - `walk_col` -> `solve`
+        - `solve` -> `aim` (max_visits: 6)
+        - `solve` -> `final_move` (after 6 visits to `aim`)
+        - `walk` -> `aim` (if `visits.walk` < 3) - No, that's not right.
+
+    - Let's use the `max_visits` on the edge back to `aim`.
+    - `walk` -> `pos_col` -> `walk_col` -> `solve` -> `aim` (max_visits: 6)
+    - `solve` -> `final_move` (this will happen after the last `solve` call)
+    - To prevent `solve` from failing before 3 measurements, I can use a conditional edge from `walk` to `pos_col` with `min_visits: 3`.
+    - But then how does the loop continue for the first 3?
+    - `walk` -> `aim` (if `visits.walk` < 3)
+    - `walk` -> `pos_col` (if `visits.walk` >= 3)
+
+    - Let's try this:
+        - `aim` -> `reset_i` -> ... -> `walk`
+        - `walk` -> `aim` (max_visits: 3)
+        - `walk` -> `pos_col` (min_visits: 3)
+        - `pos_col` -> `walk_col` -> `solve` -> `aim` (max_visits: 6)
+        - `solve` -> `final_move`
+
+    - Wait, if `walk` -> `aim` (max_visits: 3), then for visits 0, 1, 2 it goes back to `aim`.
+    - For visit 3, it goes to `pos_col`.
+    - Then `solve` -> `aim` (max_visits: 6).
+    - This means `aim` will be visited 3 times (via `walk`) and then some more times (via `solve`).
+    - Total visits to `aim` will be 6.
+    - This looks correct.
+
+    - Let's check the `aim` expression again.
+    - `visits.aim` will be 0, 1, 2, 3, 4, 5.
+    - For 0, 1, 2: `solve` hasn't run, so `first` returns the second argument.
+    - For 3, 4, 5: `solve` has run, so `first` returns `[solve.x, solve.y]`.
+    - This matches the requirement.
+
+    - One more thing: "Put optics.intensity in the workflow's restore list".
+    - This is done by adding it to the `restore` list in the workflow spec.
+
+    - Let's start drafting. I'll do it in two parts as requested.
+
+**Part 1: Basic structure and Crossover**
+- `place`
+- `sweep`
+- `set_i`
+- `img`
+- `disc`
+- `crossover_pick`
+- `crossover_val`
+- `low`
+- `high`
+
+**Part 2: Walk measurement and Solve loop**
+- `aim`
+- `reset_i`
+- `set_low`
+- `img_low`
+- `disc_low`
+- `reset_i_2`
+- `set_high`
+- `img_high`
+- `disc_high`
+- `walk`
+- `pos_col`
+- `walk_col`
+- `solve`
+- `final_move`
+
+Let's refine the `aim` node's `x_m` and `y_m` to be exactly as requested.
+`x_m`: `{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])[0]}`
+`y_m`: `{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])[1]}`
+
+Wait, the expression `{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])}` is a list.
+So `aim` should be:
+`{"act": "aperture.c2", "with": {"x_m": "{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])[0]}", "y_m": "{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])[1]}"}}`
+
+Wait, the prompt says: "The expression {first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])} does this in a node named aim."
+This implies the `aim` node might be a `calculate` step or the `act` node uses this expression.
+Since `aperture.c2` takes `x_m` and `y_m`, I'll use the expression to derive them.
+
+Let's start.</thought>
+[3] draft_workflow {"reason": "Initial creation of the workflow.", "name": "factory_center_c2_aperture_v3", "action": "create", "spec": {"outputs": {}, "nodes": [{"name": "place", "read": true, "act": "aperture.c2"}, {"with": {"span": 0.16, "centre": 0.48, "count": 9}, "step": "spread", "name": "sweep"}, {"with": {"in
+    -> {"ok":false,"problems":["nodes must be an object"],"next":"nothing was saved. Fix these and call draft_workflow with action create again. Send the whole spec. Call find_nodes with the names for the inputs and outputs of a role, step or tool, or view_workflow with name write_a_workflow for the format
+[4] <thought>Ah, `nodes` must be an object, not a list. I will fix that. I'll also add the edges in the first call to make it more complete, but I'll keep it to the first few nodes as requested.
+
+Wait, the user said "create the workflow with its first few nodes and edges, then add the rest with draft_workflow action patch".
+
+Let's redo the `create` call with `nodes` as an object and include the edges for the first part.</thought>
+[4] draft_workflow {"name": "factory_center_c2_aperture_v3", "spec": {"inputs": {}, "edges": [{"from": "place", "to": "sweep"}, {"from": "sweep", "to": "set_i"}, {"to": "img", "from": "set_i"}, {"from": "img", "to": "disc"}, {"to": "set_i", "from": "disc", "max_visits": 9}, {"to": "crossover_pick", "from": "disc"}, {"
+    -> {"ok":false,"problems":["node crossover_pick has unknown keys kind, name, rows; it has one of act, read, step, tool, agent, workflow, then with and collect, and an agent node may name a skill","node crossover_val has 2 edges leaving it; give it one edge, with when and otherwise if it must choose","n
+[5] <thought>I made several mistakes:
+1.  `crossover_pick` had extra keys.
+2.  Nodes with multiple outgoing edges need `when` or `otherwise`.
+3.  The start node is not explicitly defined, but the first node in the graph should be the start. The error says "exactly one edge must leave start". I should probably name the first node `start` or ensure the graph is connected. Actually, the first node is `place`.
+4.  The "never reached from start" errors suggest the edges are not being recognized correctly or the start node is not identified.
+
+Let's fix the edges and the `crossover_pick` node.
+For `disc`, it has two edges: one back to `set_i` and one to `crossover_pick`.
+I'll use `when: "{visits.set_i < 8}"` for the edge to `set_i` and `otherwise: true` for the edge to `crossover_pick`.
+Wait, `visits.set_i` starts at 0. For 9 values, it goes 0 to 8.
+So `when: "{visits.set_i < 8}"` will loop 8 times, and the 9th time it will go to `crossover_pick`.
+
+For `crossover_val`, it has edges to `low` and `high`. I'll use `when: true` for `low` and then `low` will go to `high`? No, they can be in sequence. `crossover_val` -> `low` -> `high`.
+
+Let's try again.</thought>
+[5] draft_workflow {"action": "create", "name": "factory_center_c2_aperture_v3", "spec": {"outputs": {}, "nodes": {"crossover_pick": {"with": {"kind": "lowest", "name": "area", "rows": "{disc.all}"}, "step": "pick"}, "img": {"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.1}}, "low": {"step": "calculate"
+    -> {"ok":false,"problems":["edge {\"from\": \"disc\", \"to\": \"set_i\", \"when\": \"{visits.set_i < 8}\"} needs both when and otherwise, or neither","edge {\"otherwise\": true, \"from\": \"disc\", \"to\": \"crossover_pick\"} needs both when and otherwise, or neither"],"next":"nothing was saved. Fix th
+[6] <thought>The error says "needs both when and otherwise, or neither". This means if I have multiple edges from a node, each edge must have a `when` (or `otherwise`).
+
+Let's fix the edges from `disc`:
+Edge 1: `{"from": "disc", "to": "set_i", "when": "{visits.set_i < 8}"}`
+Edge 2: `{"from": "disc", "to": "crossover_pick", "when": "{visits.set_i >= 8}"}`
+
+Wait, `visits.set_i` is the number of times `set_i` has been visited.
+If `set_i` is visited for the first time, `visits.set_i` is 0.
+After `disc` is visited for the first time, `visits.set_i` is 1.
+So for 9 values, `visits.set_i` will be 1, 2, ..., 9.
+So the loop should be `when: "{visits.set_i < 9}"`.
+And the exit should be `when: "{visits.set_i >= 9}"`.
+
+Let's try again.</thought>
+[6] draft_workflow {"reason": "Initial creation of the workflow.", "guide": "Centres the C2 condenser aperture by measuring the beam walk at different intensities above and below crossover.", "spec": {"edges": [{"to": "sweep", "from": "place"}, {"from": "sweep", "to": "set_i"}, {"from": "set_i", "to": "img"}, {"from":
+    -> {"ok":false,"problems":["edge {\"when\": \"{visits.set_i < 9}\", \"from\": \"disc\", \"to\": \"set_i\"} needs both when and otherwise, or neither","edge {\"when\": \"{visits.set_i >= 9}\", \"from\": \"disc\", \"to\": \"crossover_pick\"} needs both when and otherwise, or neither"],"next":"nothing was
+[7] <thought>I'm still getting the "needs both when and otherwise" error. This is strange. Let me check the `write_a_workflow` manual to be sure about the edge format.
+[7] view_workflow {"name": "write_a_workflow"}
+    -> {"ok":true,"name":"write_a_workflow","guide":"# Write a microscope workflow\n\nA workflow is a small graph that drives instruments. You write it once as JSON. After that it runs by itself, without a language model, unless you put an agent in it.\n\n## Steps to follow\n\n1. Call find_nodes with the t
+[8] the model refused: the model gemma-4-31b-it refused: 503 [{
+  "error": {
+    "code": 503,
+    "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "status": "UNAVAILABLE"
+  }
+}
+]
+[9] the model refused: the model gemma-4-31b-it refused: 503 [{
+  "error": {
+    "code": 503,
+    "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "status": "UNAVAILABLE"
+  }
+}
+]
+[1] <thought>The user wants to create a workflow named `factory_center_c2_aperture_v4` to center the C2 condenser aperture.
+The workflow should:
+1. Read the current C2 aperture position.
+2. Find the crossover intensity by sweeping intensities and finding the one with the smallest disc center (or some metric of "lowest" area/size).
+3. Determine two measuring intensities: `crossover - 0.05` and `crossover + 0.05`.
+4. Measure the "walk" (difference in disc centers) at a given aperture position.
+5. Use a loop to learn the response and solve for the zero position using `zero_setting`.
+6. Restore the C2 lens setting (intensity).
+7. Run the workflow and verify the result.
+
+Let's break down the steps and find the necessary nodes.
+
+Step 1: Read aperture.c2.
+I need to find a node that reads the C2 aperture position. I'll search for "aperture.c2".
+
+Step 2: Find crossover.
+- `spread` step: centre 0.48, span 0.16, count 9.
+- Loop: `optics.intensity` -> `acquire.image` -> `disc_centre`.
+- `pick` step: find the index of the lowest value in `size.all`.
+
+Step 3: Calculate measuring intensities.
+- `calculate` step: `low = crossover - 0.05`, `high = crossover + 0.05`.
+
+Step 4: Measure walk.
+- Set intensity to `low - 0.03`, then `low`, `acquire.image`, `disc_centre`.
+- Set intensity to `low - 0.03`, then `high`, `acquire.image`, `disc_centre`.
+- `calculate` step: `walk = [low.x - high.x, low.y - high.y]`.
+
+Step 5: Learn and solve.
+- Loop:
+    - `calculate` step (node `aim`): determine the next aperture position.
+    - `aperture.c2` node: move to the position.
+    - Measure walk (as in Step 4).
+    - `column` step: collect positions and walks.
+    - `zero_setting` step: find the zero position.
+- Loop 3 times for initial measurements, then 3 more for corrections.
+- Finally, move aperture to the last `zero_setting` result.
+
+Step 6: Restore settings.
+- Add `optics.intensity` to the restore list.
+
+Let's start by finding the nodes.</thought>
+[1] find_nodes {"query": "aperture.c2"}
+    -> {"ok":true,"best":["role aperture.c2"],"search":"by name","workflows":[],"roles":[{"role":"aperture.c2","does":"Position of the inserted C2 aperture.","act_with":{"x_m":"number m, -0.001 to 0.001: position along x","y_m":"number m, -0.001 to 0.001: position along y"},"act_gives":{},"read_gives":{"x_
+[1] find_nodes {"query": "optics.intensity"}
+    -> {"ok":true,"best":["role optics.intensity"],"search":"by name","workflows":[],"roles":[{"role":"optics.intensity","does":"C2 condenser lens setting. It spreads or converges the beam. TEM and STEM each keep their own, so take an image or a scan first.","act_with":{"intensity":"number, 0.0 to 1.0: 0 t
+[1] find_nodes {"query": "acquire.image"}
+    -> {"ok":true,"best":["role acquire.image"],"search":"by name","workflows":[],"roles":[{"role":"acquire.image","does":"Take one TEM camera image.","act_with":{"size":"integer px, 64 to 4096, default 512: image width and height","exposure_s":"number s, 0.001 to 10.0, default 0.2: exposure time"},"act_gi
+[1] find_nodes {"query": "disc_centre"}
+    -> {"ok":true,"best":["step disc_centre"],"search":"by name","workflows":[],"steps":[{"step":"disc_centre","does":"Size and centre of the illuminated disc in a TEM camera image of the beam, even when the disc is larger than the image or cut off by its edge. Use it to watch the beam while the C2 intensi
+[1] find_nodes {"query": "spread"}
+    -> {"ok":true,"best":["step spread"],"search":"by name","workflows":[],"steps":[{"step":"spread","does":"Evenly spaced numbers around a centre, for a sweep.","with":{"centre":"number: middle value","span":"number, 0 to : distance from the first to the last value","count":"integer, 2 to 200: how many va
+[1] find_nodes {"query": "pick"}
+    -> {"ok":true,"best":["step pick"],"search":"by name","workflows":[],"steps":[{"step":"pick","does":"Take the object with the largest or smallest value out of a list. Stops when the list is empty.","with":{"rows":"list: objects, such as {sizes.found} or {score.all}","name":"string: the value to compare
+[1] find_nodes {"query": "calculate"}
+    -> {"ok":true,"best":["step calculate"],"search":"by name","workflows":[],"steps":[{"step":"calculate","does":"Work out one value from an expression over other nodes. Put the expression in value.","with":{"value":"any: an expression such as {focus.defocus_m - 5e-8}"},"gives":{"value":"any: the result"}
+[1] find_nodes {"query": "column"}
+    -> {"ok":true,"best":["step column"],"search":"by name","workflows":[],"steps":[{"step":"column","does":"Take values out of every object in a list, for example every contrast from a collecting node, or [stage_x_m, stage_y_m] of every tile with names.","with":{"rows":"list: objects, such as {score.all}"
+[1] find_nodes {"query": "zero_setting"}
+    -> {"ok":true,"best":["step zero_setting"],"search":"by name","workflows":[],"steps":[{"step":"zero_setting","does":"Find the two settings [x, y] that bring a measured pair to zero, from three or more tries that were not all on one line.","with":{"settings":"list: the [x, y] that were tried, in order",
+[2] <thought>I have all the necessary nodes. Now I will design the workflow `factory_center_c2_aperture_v4`.
+
+**Workflow Structure:**
+
+1.  **Read start position:**
+    - Node `place`: `{"read": "aperture.c2"}`
+
+2.  **Find crossover:**
+    - Node `sweep`: `{"step": "spread", "with": {"centre": 0.48, "span": 0.16, "count": 9}}`
+    - Node `set_i`: `{"act": "optics.intensity", "with": {"intensity": "{sweep.values[visits.set_i]}"}}`
+    - Node `img`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.1}}`
+    - Node `disc`: `{"step": "disc_centre", "with": {"image": "{img.image}"}, "collect": true}`
+    - Edge: `disc` -> `set_i` with `max_visits: 9`.
+    - Node `crossover_pick`: `{"step": "pick", "with": {"rows": "{disc.all}", "name": "area", "kind": "lowest"}}`
+    - Node `crossover`: `{"step": "calculate", "with": {"value": "{sweep.values[crossover_pick.index]}"}}`
+
+3.  **Measuring intensities:**
+    - Node `low`: `{"step": "calculate", "with": {"value": "{crossover.value - 0.05}"}}`
+    - Node `high`: `{"step": "calculate", "with": {"value": "{crossover.value + 0.05}"}}`
+
+4.  **Measure walk (this will be a sub-sequence used in the loop):**
+    - Node `reset_i`: `{"act": "optics.intensity", "with": {"intensity": "{low.value - 0.03}"}}`
+    - Node `set_low`: `{"act": "optics.intensity", "with": {"intensity": "{low.value}"}}`
+    - Node `img_low`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.1}}`
+    - Node `disc_low`: `{"step": "disc_centre", "with": {"image": "{img_low.image}"}}`
+    - Node `reset_i2`: `{"act": "optics.intensity", "with": {"intensity": "{low.value - 0.03}"}}`
+    - Node `set_high`: `{"act": "optics.intensity", "with": {"intensity": "{high.value}"}}`
+    - Node `img_high`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.1}}`
+    - Node `disc_high`: `{"step": "disc_centre", "with": {"image": "{img_high.image}"}}`
+    - Node `walk`: `{"step": "calculate", "with": {"value": "[{disc_low.x - disc_high.x}, {disc_low.y - disc_high.y}]"}, "collect": true}`
+
+5.  **Learn and solve loop:**
+    - Node `aim`: `{"step": "calculate", "with": {"value": "{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])}"}, "collect": true}`
+    - Node `move_ap`: `{"act": "aperture.c2", "with": {"x_m": "{aim.value[0]}", "y_m": "{aim.value[1]}"}}`
+    - (Then the "Measure walk" sequence)
+    - Node `pos_col`: `{"step": "column", "with": {"rows": "{aim.all}", "names": ["x_m", "y_m"]}, "name": "value"}` (Wait, `aim.value` is already `[x, y]`. So `{"step": "column", "with": {"rows": "{aim.all}"}, "name": "value"}`)
+    - Node `walk_col`: `{"step": "column", "with": {"rows": "{walk.all}"}, "name": "value"}`
+    - Node `solve`: `{"step": "zero_setting", "with": {"settings": "{pos_col.value}", "measured": "{walk_col.value}"}}`
+    - Edge: `solve` -> `aim` with `max_visits: 6` (3 initial + 3 corrections).
+    - Node `final_move`: `{"act": "aperture.c2", "with": {"x_m": "{solve.x}", "y_m": "{solve.y}"}}`
+
+6.  **Restore:**
+    - `optics.intensity` should be in the restore list.
+
+Wait, the `aim` expression: `{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])}`.
+`first(a, b)` usually means "take a if it exists, else b".
+In the first 3 visits, `solve` hasn't run yet.
+`visits.aim` starts at 0.
+For `visits.aim` = 0, 1, 2: it should use the start position + offsets.
+For `visits.aim` = 3, 4, 5: it should use `solve.x, solve.y`.
+
+Let's refine the `aim` node and the loop.
+The user says: "the start, then the start + 3e-6 m in x, then the start + 3e-6 m in y; after that, the position that zero_setting found."
+And "Loop back to aim three more times so each correction is measured again".
+Total 6 visits to `aim`.
+
+The `first` function in the expression: `{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])}`.
+If `solve` is not yet available, it uses the second argument.
+The second argument is a list `[place.x_m + ..., place.y_m + ...]`.
+Wait, `[0, 3e-6, 0][visits.aim]` will work for `visits.aim` = 0, 1, 2.
+For `visits.aim` >= 3, it will index out of bounds.
+But `first` will take `[solve.x, solve.y]` if it's available.
+`solve` is created after the first 3 measurements.
+So for `visits.aim` = 0, 1, 2, `solve` is not yet defined, so it uses the offsets.
+For `visits.aim` = 3, 4, 5, `solve` is defined, so it uses `[solve.x, solve.y]`.
+This matches the requirement.
+
+**Restore list:**
+The workflow should have `restore: ["optics.intensity"]`.
+
+Let's double check the `column` step.
+`pos_col` needs to take the positions from `aim.all`.
+`aim.value` is `[x, y]`.
+`{"step": "column", "with": {"rows": "{aim.all}"}, "name": "value"}` will give a list of `[x, y]`.
+`walk_col` needs to take the walks from `walk.all`.
+`walk.value` is `[dx, dy]`.
+`{"step": "column", "with": {"rows": "{walk.all}"}, "name": "value"}` will give a list of `[dx, dy]`.
+
+**Wait, the `disc_centre` node in the crossover loop:**
+"step disc_centre on the image with collect true".
+"step pick on {size.all} with name area and kind lowest".
+Wait, `disc_centre` gives `area`, `x`, `y`, `lit`.
+The `pick` node should use `rows: {disc.all}` and `name: "area"`.
+The user said `size.all`, but the node is `disc_centre` and it gives `area`. I'll use `disc.all`.
+
+**Wait, the `disc_centre` node in the walk measurement:**
+"acquire.image, disc_centre".
+These are not collecting.
+
+**Let's refine the nodes and edges.**
+
+Nodes:
+- `place`: `{"read": "aperture.c2"}`
+- `sweep`: `{"step": "spread", "with": {"centre": 0.48, "span": 0.16, "count": 9}}`
+- `set_i`: `{"act": "optics.intensity", "with": {"intensity": "{sweep.values[visits.set_i]}"}}`
+- `img`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.1}}`
+- `disc`: `{"step": "disc_centre", "with": {"image": "{img.image}"}, "collect": true}`
+- `crossover_pick`: `{"step": "pick", "with": {"rows": "{disc.all}", "name": "area", "kind": "lowest"}}`
+- `crossover`: `{"step": "calculate", "with": {"value": "{sweep.values[crossover_pick.index]}"}}`
+- `low`: `{"step": "calculate", "with": {"value": "{crossover.value - 0.05}"}}`
+- `high`: `{"step": "calculate", "with": {"value": "{crossover.value + 0.05}"}}`
+- `aim`: `{"step": "calculate", "with": {"value": "{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])}"}, "collect": true}`
+- `move_ap`: `{"act": "aperture.c2", "with": {"x_m": "{aim.value[0]}", "y_m": "{aim.value[1]}"}}`
+- `reset_i`: `{"act": "optics.intensity", "with": {"intensity": "{low.value - 0.03}"}}`
+- `set_low`: `{"act": "optics.intensity", "with": {"intensity": "{low.value}"}}`
+- `img_low`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.1}}`
+- `disc_low`: `{"step": "disc_centre", "with": {"image": "{img_low.image}"}}`
+- `reset_i2`: `{"act": "optics.intensity", "with": {"intensity": "{low.value - 0.03}"}}`
+- `set_high`: `{"act": "optics.intensity", "with": {"intensity": "{high.value}"}}`
+- `img_high`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.1}}`
+- `disc_high`: `{"step": "disc_centre", "with": {"image": "{img_high.image}"}}`
+- `walk`: `{"step": "calculate", "with": {"value": "[{disc_low.x - disc_high.x}, {disc_low.y - disc_high.y}]"}, "collect": true}`
+- `pos_col`: `{"step": "column", "with": {"rows": "{aim.all}"}, "name": "value"}`
+- `walk_col`: `{"step": "column", "with": {"rows": "{walk.all}"}, "name": "value"}`
+- `solve`: `{"step": "zero_setting", "with": {"settings": "{pos_col.value}", "measured": "{walk_col.value}"}}`
+- `final_move`: `{"act": "aperture.c2", "with": {"x_m": "{solve.x}", "y_m": "{solve.y}"}}`
+
+Edges:
+- `place` -> `sweep`
+- `sweep` -> `set_i`
+- `set_i` -> `img`
+- `img` -> `disc`
+- `disc` -> `set_i` (max_visits: 9)
+- `disc` -> `crossover_pick`
+- `crossover_pick` -> `crossover`
+- `crossover` -> `low`
+- `low` -> `high`
+- `high` -> `aim`
+- `aim` -> `move_ap`
+- `move_ap` -> `reset_i`
+- `reset_i` -> `set_low`
+- `set_low` -> `img_low`
+- `img_low` -> `disc_low`
+- `disc_low` -> `reset_i2`
+- `reset_i2` -> `set_high`
+- `set_high` -> `img_high`
+- `img_high` -> `disc_high`
+- `disc_high` -> `walk`
+- `walk` -> `pos_col`
+- `pos_col` -> `walk_col`
+- `walk_col` -> `solve`
+- `solve` -> `aim` (max_visits: 6)
+- `solve` -> `final_move`
+
+Wait, the `solve` -> `aim` edge.
+The `solve` node is only reached after `walk` is executed.
+The first 3 times `aim` runs, `solve` is not yet executed.
+Wait, if `solve` is a node in the graph, it will be executed once `walk_col` is ready.
+But `walk_col` depends on `walk.all`.
+`walk.all` is only available after the loop.
+No, `collect: true` nodes provide `.all` as a list of all values collected *so far*.
+So `pos_col` and `walk_col` will provide the lists of the first 3 measurements, then `solve` will run, then it loops back to `aim`.
+This is correct.
+
+One detail: "Put optics.intensity in the workflow's restore list".
+The `draft_workflow` spec for a workflow includes `restore`.
+
+Let's check the `zero_setting` inputs again.
+`settings`: list of `[x, y]`.
+`measured`: list of `[dx, dy]`.
+`pos_col.value` will be a list of `aim.value` (which are `[x, y]`).
+`walk_col.value` will be a list of `walk.value` (which are `[dx, dy]`).
+This is correct.
+
+Wait, the `aim` expression: `{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])}`.
+`place` is a `read` node, so it has `x_m` and `y_m`.
+`visits.aim` is the visit count.
+For `visits.aim` = 0: `[place.x_m + 0, place.y_m + 0]`
+For `visits.aim` = 1: `[place.x_m + 3e-6, place.y_m + 0]`
+For `visits.aim` = 2: `[place.x_m + 0, place.y_m + 3e-6]`
+This matches "the start, then the start + 3e-6 m in x, then the start + 3e-6 m in y".
+
+Wait, the `solve` -> `aim` edge.
+If I have `solve` -> `aim` with `max_visits: 6`, the loop will run 6 times.
+The first 3 times, `solve` is not yet executed?
+No, the graph execution is:
+`high` -> `aim` (visit 0) -> ... -> `walk` (collect 0) -> `pos_col` -> `walk_col` -> `solve` -> `aim` (visit 1) -> ...
+Wait, `solve` is executed *every* time the loop goes around.
+But `solve` requires `settings` and `measured` lists.
+`pos_col` and `walk_col` will provide the lists of all values collected so far.
+So:
+Visit 0: `aim` (start), `walk` (collect 0), `solve` (fails or uses 1 point? `zero_setting` needs 3 or more).
+If `zero_setting` fails with < 3 points, the workflow might stop.
+The user says: "After three measurements, take the positions and the walks... and give them to step zero_setting".
+This implies `solve` should only run after 3 measurements.
+I should put a conditional edge or a `max_visits` on the `walk` -> `pos_col` edge?
+No, the user says: "Loop back to aim three more times so each correction is measured again".
+This means the loop is `aim` -> ... -> `solve` -> `aim`.
+If `solve` fails for the first 2 visits, that's a problem.
+Actually, `zero_setting` might just return something or wait.
+But the prompt says "After three measurements... give them to step zero_setting".
+Maybe I should use a `max_visits` on the `walk` -> `pos_col` edge to only allow it after 3?
+No, the standard way to do this is to have the loop `aim` -> ... -> `walk` and then a separate path to `solve`.
+But the user says "Loop back to aim three more times so each correction is measured again".
+This means `solve` *must* be part of the loop.
+If `zero_setting` requires 3 points, I can't run it with 1 or 2.
+I can use a conditional edge: `walk` -> `pos_col` only if `visits.walk >= 2`.
+Wait, `visits.walk` is 0 for the first measurement.
+So `visits.walk >= 2` means it's the 3rd measurement.
+But then `solve` would only run on the 3rd, 4th, 5th, 6th.
+That's 4 times.
+The user says "Loop back to aim three more times".
+If the first 3 are for learning, and then 3 more for correction, that's 6 total.
+So `solve` should run at visit 2, 3, 4, 5.
+Wait, if `solve` runs at visit 2 (the 3rd measurement), it will provide `solve.x, solve.y` for visit 3.
+Then visit 3, 4, 5 will use the corrected position.
+This fits.
+
+So:
+`walk` -> `pos_col` with `min_visits: 2`.
+Wait, `min_visits` is not a standard edge property. I should use a conditional edge.
+Actually, I can just let `solve` be executed and if it fails, the workflow fails.
+But the prompt is specific: "After three measurements... give them to step zero_setting".
+Let's use a conditional edge from `walk` to `pos_col`: `{"condition": "{visits.walk >= 2}"}`.
+Wait, if the condition is false, the workflow stops.
+I need the loop to continue.
+The loop is `solve` -> `aim`.
+If `walk` -> `pos_col` is conditional, and it's false, it won't reach `solve`, so it won't loop back to `aim`.
+That's not right.
+The loop should be `walk` -> `aim` for the first 2, and `walk` -> `pos_col` -> `solve` -> `aim` for the rest.
+Or just `walk` -> `aim` with `max_visits: 2`, and `walk` -> `pos_col` for `visits.walk >= 2`.
+But `max_visits` on an edge usually means "stop after this many".
+Let's use:
+`walk` -> `aim` (conditional: `{visits.walk < 2}`)
+`walk` -> `pos_col` (conditional: `{visits.walk >= 2}`)
+Then `solve` -> `aim` (conditional: `{visits.aim < 5}`)
+Wait, `visits.aim` starts at 0.
+Visit 0: `aim` -> ... -> `walk` (visits.walk=0). `walk` -> `aim` (0 < 2 is true).
+Visit 1: `aim` -> ... -> `walk` (visits.walk=1). `walk` -> `aim` (1 < 2 is true).
+Visit 2: `aim` -> ... -> `walk` (visits.walk=2). `walk` -> `pos_col` (2 >= 2 is true). `pos_col` -> `walk_col` -> `solve` -> `aim` (visits.aim=2 < 5 is true).
+Visit 3: `aim` -> ... -> `walk` (visits.walk=3). `walk` -> `pos_col` (3 >= 2 is true). `pos_col` -> `walk_col` -> `solve` -> `aim` (visits.aim=3 < 5 is true).
+Visit 4: `aim` -> ... -> `walk` (visits.walk=4). `walk` -> `pos_col` (4 >= 2 is true). `pos_col` -> `walk_col` -> `solve` -> `aim` (visits.aim=4 < 5 is true).
+Visit 5: `aim` -> ... -> `walk` (visits.walk=5). `walk` -> `pos_col` (5 >= 2 is true). `pos_col` -> `walk_col` -> `solve` -> `aim` (visits.aim=5 < 5 is false).
+Then `solve` -> `final_move`.
+This gives 6 visits to `aim` (0, 1, 2, 3, 4, 5).
+And `solve` runs for visits 2, 3, 4, 5.
+This seems correct.
+
+Wait, the `solve` -> `final_move` edge.
+If `solve` -> `aim` is conditional, I need another edge from `solve` to `final_move` for when the condition is false.
+Actually, I can just have `solve` -> `final_move` as a normal edge, and `solve` -> `aim` as a conditional edge.
+The workflow will execute all outgoing edges.
+If `solve` -> `aim` is taken, it loops.
+If `solve` -> `final_move` is taken, it moves to the end.
+But if both are taken, it will loop AND move to the end.
+I should make `solve` -> `final_move` conditional on `{visits.aim >= 5}`.
+
+Let's refine the edges again.
+`walk` -> `aim` : `{"condition": "{visits.walk < 2}"}`
+`walk` -> `pos_col` : `{"condition": "{visits.walk >= 2}"}`
+`solve` -> `aim` : `{"condition": "{visits.aim < 5}"}`
+`solve` -> `final_move` : `{"condition": "{visits.aim >= 5}"}`
+
+Wait, `visits.aim` is incremented when `aim` is entered.
+Visit 0: `aim` (visits.aim=0) -> ... -> `walk` (visits.walk=0) -> `aim`.
+Visit 1: `aim` (visits.aim=1) -> ... -> `walk` (visits.walk=1) -> `aim`.
+Visit 2: `aim` (visits.aim=2) -> ... -> `walk` (visits.walk=2) -> `pos_col` -> ... -> `solve` -> `aim`.
+Visit 3: `aim` (visits.aim=3) -> ... -> `walk` (visits.walk=3) -> `pos_col` -> ... -> `solve` -> `aim`.
+Visit 4: `aim` (visits.aim=4) -> ... -> `walk` (visits.walk=4) -> `pos_col` -> ... -> `solve` -> `aim`.
+Visit 5: `aim` (visits.aim=5) -> ... -> `walk` (visits.walk=5) -> `pos_col` -> ... -> `solve`.
+Now `solve` -> `aim` (5 < 5 is false).
+`solve` -> `final_move` (5 >= 5 is true).
+This is perfect.
+
+One more thing: "Put optics.intensity in the workflow's restore list".
+In `draft_workflow`, the `spec` for a workflow can have a `restore` field.
+Wait, I should check `write_a_workflow` to be sure.</thought>
+[2] view_workflow {"name": "write_a_workflow"}
+    -> {"ok":true,"name":"write_a_workflow","guide":"# Write a microscope workflow\n\nA workflow is a small graph that drives instruments. You write it once as JSON. After that it runs by itself, without a language model, unless you put an agent in it.\n\n## Steps to follow\n\n1. Call find_nodes with the t
+[3] the model refused: the model gemma-4-31b-it refused: 503 [{
+  "error": {
+    "code": 503,
+    "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "status": "UNAVAILABLE"
+  }
+}
+]
+[4] <thought>The user is reminding me that my previous tool call was not valid JSON (although I didn't actually make a tool call in the previous turn, I was thinking). I should proceed to create the workflow `factory_center_c2_aperture_v4` using `draft_workflow`.
+
+I will split the creation into two parts as requested:
+1. Create the workflow with the initial nodes (up to the crossover calculation).
+2. Patch the workflow to add the measurement loop and final move.
+
+**Part 1: Initial Nodes and Edges**
+- `place`: `{"read": "aperture.c2"}`
+- `sweep`: `{"step": "spread", "with": {"centre": 0.48, "span": 0.16, "count": 9}}`
+- `set_i`: `{"act": "optics.intensity", "with": {"intensity": "{sweep.values[visits.set_i]}"}}`
+- `img`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.1}}`
+- `disc`: `{"step": "disc_centre", "with": {"image": "{img.image}"}, "collect": true}`
+- `crossover_pick`: `{"step": "pick", "with": {"rows": "{disc.all}", "name": "area", "kind": "lowest"}}`
+- `crossover`: `{"step": "calculate", "with": {"value": "{sweep.values[crossover_pick.index]}"}}`
+
+Edges:
+- `["start", "place"]`
+- `["place", "sweep"]`
+- `["sweep", "set_i"]`
+- `["set_i", "img"]`
+- `["img", "disc"]`
+- `{"from": "disc", "when": "visits.disc < 9", "to": "set_i", "max_visits": 9}`
+- `{"from": "disc", "when": "visits.disc >= 9", "to": "crossover_pick"}`
+- `["crossover_pick", "crossover"]`
+
+Wait, the `disc` -> `set_i` edge should be `max_visits: 9`.
+The `disc` -> `crossover_pick` edge should be the "otherwise" or a separate conditional.
+Actually, the `when` syntax is `{"from": "a", "when": "condition", "to": "b", "otherwise": "c"}`.
+So: `{"from": "disc", "when": "visits.disc < 9", "to": "set_i", "otherwise": "crossover_pick", "max_visits": 9}`.
+
+**Part 2: Patching the rest**
+- `low`: `{"step": "calculate", "with": {"value": "{crossover.value - 0.05}"}}`
+- `high`: `{"step": "calculate", "with": {"value": "{crossover.value + 0.05}"}}`
+- `aim`: `{"step": "calculate", "with": {"value": "{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])}"}, "collect": true}`
+- `move_ap`: `{"act": "aperture.c2", "with": {"x_m": "{aim.value[0]}", "y_m": "{aim.value[1]}"}}`
+- `reset_i`: `{"act": "optics.intensity", "with": {"intensity": "{low.value - 0.03}"}}`
+- `set_low`: `{"act": "optics.intensity", "with": {"intensity": "{low.value}"}}`
+- `img_low`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.1}}`
+- `disc_low`: `{"step": "disc_centre", "with": {"image": "{img_low.image}"}}`
+- `reset_i2`: `{"act": "optics.intensity", "with": {"intensity": "{low.value - 0.03}"}}`
+- `set_high`: `{"act": "optics.intensity", "with": {"intensity": "{high.value}"}}`
+- `img_high`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.1}}`
+- `disc_high`: `{"step": "disc_centre", "with": {"image": "{img_high.image}"}}`
+- `walk`: `{"step": "calculate", "with": {"value": "[{disc_low.x - disc_high.x}, {disc_low.y - disc_high.y}]"}, "collect": true}`
+- `pos_col`: `{"step": "column", "with": {"rows": "{aim.all}"}, "name": "value"}`
+- `walk_col`: `{"step": "column", "with": {"rows": "{walk.all}"}, "name": "value"}`
+- `solve`: `{"step": "zero_setting", "with": {"settings": "{pos_col.value}", "measured": "{walk_col.value}"}}`
+- `final_move`: `{"act": "aperture.c2", "with": {"x_m": "{solve.x}", "y_m": "{solve.y}"}}`
+
+Edges:
+- `["crossover", "low"]`
+- `["low", "high"]`
+- `["high", "aim"]`
+- `["aim", "move_ap"]`
+- `["move_ap", "reset_i"]`
+- `["reset_i", "set_low"]`
+- `["set_low", "img_low"]`
+- `["img_low", "disc_low"]`
+- `["disc_low", "reset_i2"]`
+- `["reset_i2", "set_high"]`
+- `["set_high", "img_high"]`
+- `["img_high", "disc_high"]`
+- `["disc_high", "walk"]`
+- `{"from": "walk", "when": "visits.walk < 2", "to": "aim"}`
+- `{"from": "walk", "when": "visits.walk >= 2", "to": "pos_col"}`
+- `["pos_col", "walk_col"]`
+- `["walk_col", "solve"]`
+- `{"from": "solve", "when": "visits.aim < 5", "to": "aim", "max_visits": 6}`
+- `{"from": "solve", "when": "visits.aim >= 5", "to": "final_move"}`
+- `["final_move", "end"]`
+
+Wait, the `walk` edges.
+`{"from": "walk", "when": "visits.walk < 2", "to": "aim", "otherwise": "pos_col"}`.
+This is cleaner.
+
+And the `solve` edges.
+`{"from": "solve", "when": "visits.aim < 5", "to": "aim", "otherwise": "final_move", "max_visits": 6}`.
+
+Restore: `["optics.intensity"]`.
+
+Let's start with the first `draft_workflow` call.</thought></thought>
+[4] draft_workflow {"guide": "Centres the C2 condenser aperture by measuring the beam walk at intensities above and below crossover.", "reason": "Centres the C2 condenser aperture.", "action": "create", "name": "factory_center_c2_aperture_v4", "spec": {"description": "Centres the C2 condenser aperture so that the beam
+    -> {"ok":false,"problems":["node crossover_pick never gets to end","node place never gets to end","node sweep never gets to end","node img never gets to end","node set_i never gets to end","node crossover never gets to end","node disc never gets to end"],"next":"nothing was saved. Fix these and call dr
+[5] <thought>The problems are that the nodes don't reach "end". This is because I only defined the first part of the workflow and didn't connect `crossover` to `end`. I should have connected it to `end` temporarily or just provided the full spec. The user suggested splitting it, but the `check` action (which `create` also does) requires a complete graph.
+
+I will provide the full spec in one go now, as it's clearer and avoids these "never gets to end" errors. I'll be careful with the JSON.</thought><thought>I will now create the full workflow `factory_center_c2_aperture_v4` in a single `draft_workflow` call.
+
+**Full Spec:**
+- **Nodes:**
+    - `place`: `{"read": "aperture.c2"}`
+    - `sweep`: `{"step": "spread", "with": {"centre": 0.48, "span": 0.16, "count": 9}}`
+    - `set_i`: `{"act": "optics.intensity", "with": {"intensity": "{sweep.values[visits.set_i]}"}}`
+    - `img`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.1}}`
+    - `disc`: `{"step": "disc_centre", "with": {"image": "{img.image}"}, "collect": true}`
+    - `crossover_pick`: `{"step": "pick", "with": {"rows": "{disc.all}", "name": "area", "kind": "lowest"}}`
+    - `crossover`: `{"step": "calculate", "with": {"value": "{sweep.values[crossover_pick.index]}"}}`
+    - `low`: `{"step": "calculate", "with": {"value": "{crossover.value - 0.05}"}}`
+    - `high`: `{"step": "calculate", "with": {"value": "{crossover.value + 0.05}"}}`
+    - `aim`: `{"step": "calculate", "with": {"value": "{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])}"}, "collect": true}`
+    - `move_ap`: `{"act": "aperture.c2", "with": {"x_m": "{aim.value[0]}", "y_m": "{aim.value[1]}"}}`
+    - `reset_i`: `{"act": "optics.intensity", "with": {"intensity": "{low.value - 0.03}"}}`
+    - `set_low`: `{"act": "optics.intensity", "with": {"intensity": "{low.value}"}}`
+    - `img_low`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.1}}`
+    - `disc_low`: `{"step": "disc_centre", "with": {"image": "{img_low.image}"}}`
+    - `reset_i2`: `{"act": "optics.intensity", "with": {"intensity": "{low.value - 0.03}"}}`
+    - `set_high`: `{"act": "optics.intensity", "with": {"intensity": "{high.value}"}}`
+    - `img_high`: `{"act": "acquire.image", "with": {"size": 512, "exposure_s": 0.1}}`
+    - `disc_high`: `{"step": "disc_centre", "with": {"image": "{img_high.image}"}}`
+    - `walk`: `{"step": "calculate", "with": {"value": "[{disc_low.x - disc_high.x}, {disc_low.y - disc_high.y}]"}, "collect": true}`
+    - `pos_col`: `{"step": "column", "with": {"rows": "{aim.all}"}, "name": "value"}`
+    - `walk_col`: `{"step": "column", "with": {"rows": "{walk.all}"}, "name": "value"}`
+    - `solve`: `{"step": "zero_setting", "with": {"settings": "{pos_col.value}", "measured": "{walk_col.value}"}}`
+    - `final_move`: `{"act": "aperture.c2", "with": {"x_m": "{solve.x}", "y_m": "{solve.y}"}}`
+
+- **Edges:**
+    - `["start", "place"]`
+    - `["place", "sweep"]`
+    - `["sweep", "set_i"]`
+    - `["set_i", "img"]`
+    - `["img", "disc"]`
+    - `{"from": "disc", "when": "visits.disc < 9", "to": "set_i", "otherwise": "crossover_pick", "max_visits": 9}`
+    - `["crossover_pick", "crossover"]`
+    - `["crossover", "low"]`
+    - `["low", "high"]`
+    - `["high", "aim"]`
+    - `["aim", "move_ap"]`
+    - `["move_ap", "reset_i"]`
+    - `["reset_i", "set_low"]`
+    - `["set_low", "img_low"]`
+    - `["img_low", "disc_low"]`
+    - `["disc_low", "reset_i2"]`
+    - `["reset_i2", "set_high"]`
+    - `["set_high", "img_high"]`
+    - `["img_high", "disc_high"]`
+    - `["disc_high", "walk"]`
+    - `{"from": "walk", "when": "visits.walk < 2", "to": "aim", "otherwise": "pos_col"}`
+    - `["pos_col", "walk_col"]`
+    - `["walk_col", "solve"]`
+    - `{"from": "solve", "when": "visits.aim < 5", "to": "aim", "otherwise": "final_move", "max_visits": 6}`
+    - `["final_move", "end"]`
+
+- **Restore:** `["optics.intensity"]`
+- **Outputs:** `{"aperture_x": "{solve.x}", "aperture_y": "{solve.y}", "move": "{solve.move}"}`</thought>
+[5] draft_workflow {"spec": {"outputs": {"move": "{solve.move}", "aperture_x": "{solve.x}", "aperture_y": "{solve.y}"}, "description": "Centres the C2 condenser aperture so that the beam stays in the same place when spread and converged.", "restore": ["optics.intensity"], "edges": [["start", "place"], ["place", "sweep
+    -> {"ok":false,"problems":["the loop through aim and move_ap has no limit; put max_visits on its conditional edge"],"next":"nothing was saved. Fix these and call draft_workflow with action create again. Send the whole spec. Call find_nodes with the names for the inputs and outputs of a role, step or to
+[6] <thought>The error is that the loop through `aim` and `move_ap` has no limit.
+The loop is: `aim` -> ... -> `walk` -> `aim`.
+I have `max_visits` on the `solve` -> `aim` edge, but not on the `walk` -> `aim` edge.
+I need to add `max_visits` to the `walk` -> `aim` edge as well.
+Since the total number of visits to `aim` is 6, I'll set `max_visits: 6` on both.
+
+Wait, the `walk` -> `aim` edge is only for the first 2 visits.
+The `solve` -> `aim` edge is for the remaining 3.
+Total 6.
+I'll add `max_visits: 6` to the `walk` -> `aim` edge.</thought>
+[6] draft_workflow {"reason": "Centres the C2 condenser aperture.", "action": "create", "spec": {"nodes": {"pos_col": {"step": "column", "with": {"rows": "{aim.all}", "name": "value"}}, "walk": {"step": "calculate", "with": {"value": "[{disc_low.x - disc_high.x}, {disc_low.y - disc_high.y}]"}, "collect": true}, "walk_
+    -> {"ok":true,"name":"factory_center_c2_aperture_v4","version":1,"hash":"d59292a694254b857c330ed1342d0d56eafb3a6d70f10015aedde424672117d2","mermaid":"---\nconfig:\n  flowchart:\n    curve: linear\n---\ngraph TD;\n\t__start__([<p>__start__</p>]):::first\n\tpos_col(pos_col)\n\twalk(walk)\n\twalk_col(walk
+[7] the model refused: the model gemma-4-31b-it refused: 429 [{
+  "error": {
+    "code": 429,
+    "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https
+[8] the model refused: the model gemma-4-31b-it refused: 429 [{
+  "error": {
+    "code": 429,
+    "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https
+[1] <thought>The user wants to create a workflow named `factory_center_c2_aperture_v5` to center the C2 condenser aperture.
+I need to improve `factory_center_c2_aperture_v4` based on the provided error logs.
+The error in `v4` is: `RuntimeError("factory_center_c2_aperture_v4 failed: node solve: could not convert string to float: '[{disc_low.x - disc_high.x}, {disc_low.y - disc_high.y}]'")`.
+This suggests that the `solve` node (which is likely a `calculate` step) is receiving a string representation of a list/expression instead of the actual numeric values.
+
+Let's start by viewing `factory_center_c2_aperture_v4`.</thought>
+[1] view_workflow {"name": "factory_center_c2_aperture_v4"}
+    -> {"ok":true,"name":"factory_center_c2_aperture_v4","version":1,"hash":"d59292a694254b857c330ed1342d0d56eafb3a6d70f10015aedde424672117d2","description":"Centres the C2 condenser aperture so that the beam stays in the same place when spread and converged.","proven":"no: a draft, not yet passed cleanly 
+[2] <thought>The error `could not convert string to float: '[{disc_low.x - disc_high.x}, {disc_low.y - disc_high.y}]'` is coming from the `solve` node, which is a `step zero_setting`.
+The `solve` node takes `measured` and `settings`.
+`measured` is `{walk_col.value}`.
+`walk_col` is a `step column` that takes `{walk.all}`.
+`walk` is a `step calculate` with `value: "[{disc_low.x - disc_high.x}, {disc_low.y - disc_high.y}]"`.
+
+Wait, the `walk` node's value is defined as a string `"[{disc_low.x - disc_high.x}, {disc_low.y - disc_high.y}]"`.
+In `step calculate`, if you want a list of numbers, you should probably use a different syntax or ensure it's evaluated as a list.
+Actually, looking at the error, it seems the `step calculate` is treating the whole thing as a string because of the brackets `[]` inside the quotes, or the way it's being passed.
+Wait, `step calculate` usually evaluates expressions in `{}`.
+If the value is `"[{disc_low.x - disc_high.x}, {disc_low.y - disc_high.y}]"`, it might be returning a string that looks like a list.
+
+Let's check the `step calculate` and `step zero_setting` documentation if possible, or just try to fix the expression.
+Usually, to return a list in `step calculate`, you might need to avoid the outer brackets if they are not part of the expression, or use a specific format.
+Actually, the error says `could not convert string to float: '[{disc_low.x - disc_high.x}, {disc_low.y - disc_high.y}]'`. This means the `zero_setting` node received a string that literally contains the curly braces and brackets. This implies the expression was NOT evaluated.
+
+Wait, in `factory_center_c2_aperture_v4`, the `walk` node is:
+`walk: step calculate {"value": "[{disc_low.x - disc_high.x}, {disc_low.y - disc_high.y}]"} (collect)`
+The expression is `[{disc_low.x - disc_high.x}, {disc_low.y - disc_high.y}]`.
+If the `step calculate` doesn't evaluate the whole string as an expression but only the parts in `{}`, then the result is a string `"[value1, value2]"`.
+`step zero_setting` expects a list of numbers (or a column of them).
+
+Let's try to make the `walk` node return a proper list.
+Maybe I should use `step calculate` to produce the x and y components separately, or use a different way to form the list.
+Actually, if I want a list, I should probably use a comma-separated list of expressions if the tool supports it, or just ensure the expression is valid.
+Wait, if I use `{ [disc_low.x - disc_high.x, disc_low.y - disc_high.y] }`, it might be evaluated as a list.
+
+Let's look at the `aim` node:
+`aim: step calculate {"value": "{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])}"} (collect)`
+This one uses `{}` around the whole expression.
+The `walk` node uses `"[ {expr1}, {expr2} ]"`. This is definitely the problem. It should be `{ [disc_low.x - disc_high.x, disc_low.y - disc_high.y] }`.
+
+Also, I need to make sure `optics.intensity` is in the restore list.
+The current workflow doesn't have a `restore` list in the `spec` (it's not a top-level property of the workflow, but usually handled by the system if the nodes are `act` nodes? No, the prompt says "Put optics.intensity in the workflow's restore list").
+Wait, the `draft_workflow` spec for a workflow has `description, inputs, nodes, edges and outputs`.
+The "restore list" is usually a property of the workflow spec called `restore`. Let me check `write_a_workflow`.</thought>
+[2] view_workflow {"name": "write_a_workflow"}
+    -> {"ok":true,"name":"write_a_workflow","guide":"# Write a microscope workflow\n\nA workflow is a small graph that drives instruments. You write it once as JSON. After that it runs by itself, without a language model, unless you put an agent in it.\n\n## Steps to follow\n\n1. Call find_nodes with the t
+[3] <thought>Okay, I have the `write_a_workflow` guide.
+The `restore` list is a top-level property of the workflow spec.
+I need to add `"restore": ["optics.intensity"]` to the workflow.
+
+Now let's refine the `walk` node.
+The error was: `could not convert string to float: '[{disc_low.x - disc_high.x}, {disc_low.y - disc_high.y}]'`.
+This means the `step calculate` returned a string.
+If I change it to `{"value": "{[disc_low.x - disc_high.x, disc_low.y - disc_high.y]}"}`, it should return a list of floats.
+
+Let's double check the `aim` node:
+`"aim": {"step": "calculate", "with": {"value": "{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])}"}, "collect": true}`
+This one is correct because the whole expression is inside `{}`.
+
+So for `walk`, I will change:
+`"walk": {"step": "calculate", "with": {"value": "[{disc_low.x - disc_high.x}, {disc_low.y - disc_high.y}]"}, "collect": true}`
+to:
+`"walk": {"step": "calculate", "with": {"value": "{[disc_low.x - disc_high.x, disc_low.y - disc_high.y]}"}, "collect": true}`
+
+Wait, I should also check if `step zero_setting` expects a list of lists or a list of values.
+`zero_setting` takes `settings` and `measured`.
+`settings` is `pos_col.value`.
+`pos_col` is `step column {"rows": "{aim.all}", "name": "value"}`.
+`aim.all` is a list of lists (since `aim` returns a list `[x, y]`).
+So `pos_col.value` is a list of lists.
+`measured` is `walk_col.value`.
+`walk_col` is `step column {"name": "value", "rows": "{walk.all}"}`.
+`walk.all` is a list of the results of `walk`.
+If `walk` returns a list `[dx, dy]`, then `walk_col.value` is also a list of lists.
+This matches.
+
+Let's review the loop logic in `v4`.
+`edges`:
+`["high", "aim"]`
+`["aim", "move_ap"]`
+`["move_ap", "reset_i"]`
+`["reset_i", "set_low"]`
+`["set_low", "img_low"]`
+`["img_low", "disc_low"]`
+`["disc_low", "reset_i2"]`
+`["reset_i2", "set_high"]`
+`["set_high", "img_high"]`
+`["img_high", "disc_high"]`
+`["disc_high", "walk"]`
+`{"from": "walk", "when": "visits.walk < 2", "to": "aim", "otherwise": "pos_col", "max_visits": 6}`
+Wait, the prompt says: "Learn the response and solve... Before each measurement move the aperture... the start, then the start + 3e-6 m in x, then the start + 3e-6 m in y; after that, the position that zero_setting found. ... Loop back to aim three more times so each correction is measured again".
+
+In `v4`:
+`walk` loop: `visits.walk < 2`. This means it runs for `visits.walk` = 0, 1. That's 2 measurements.
+But the prompt says: "the start, then the start + 3e-6 m in x, then the start + 3e-6 m in y". That's 3 measurements.
+So the loop should be `visits.walk < 3`.
+
+Then: "after that, the position that zero_setting found... Loop back to aim three more times so each correction is measured again".
+This means after the first 3 measurements, we call `zero_setting`, then loop back to `aim` 3 more times.
+In `v4`:
+`{"from": "solve", "when": "visits.aim < 5", "to": "aim", "otherwise": "final_move", "max_visits": 6}`
+Wait, `visits.aim` is incremented every time `aim` runs.
+First 3 measurements: `aim` runs 3 times. `visits.aim` becomes 3.
+Then `solve` runs.
+Then it loops back to `aim` if `visits.aim < 5`.
+If `visits.aim` is 3, it loops. `aim` runs (4th time). `walk` runs (4th time).
+Then `solve` runs. `visits.aim` is 4. It loops. `aim` runs (5th time). `walk` runs (5th time).
+Then `solve` runs. `visits.aim` is 5. It stops.
+So it only does 2 more measurements. The prompt says "three more times".
+So it should be `visits.aim < 6`.
+
+Wait, let's re-read: "Loop back to aim three more times so each correction is measured again".
+Total measurements: 3 (initial) + 3 (corrections) = 6.
+`visits.aim` will be 0, 1, 2 (initial) -> `solve` -> 3, 4, 5 (corrections) -> `final_move`.
+So `visits.aim < 6` is correct.
+
+Also, the `walk` loop:
+`{"from": "walk", "when": "visits.walk < 2", "to": "aim", "otherwise": "pos_col", "max_visits": 6}`
+If `visits.walk` is 0, 1, it goes back to `aim`.
+When `visits.walk` is 2, it goes to `pos_col`.
+So it does 3 measurements (0, 1, 2). This is correct for the first part.
+But wait, when it loops back from `solve` to `aim`, `visits.walk` is already 3.
+The `walk` node's `when` condition `visits.walk < 2` will be false immediately!
+It will go to `pos_col` immediately.
+This means the second set of measurements will not happen.
+The `walk` loop needs to be relative to the `solve` cycle.
+
+Actually, the `walk` loop should just be a way to get the 3 initial points.
+But the prompt says: "Before each measurement move the aperture... the start, then the start + 3e-6 m in x, then the start + 3e-6 m in y; after that, the position that zero_setting found."
+This implies a sequence:
+1. Move to P1 -> Measure Walk 1
+2. Move to P2 -> Measure Walk 2
+3. Move to P3 -> Measure Walk 3
+4. Solve -> P4
+5. Move to P4 -> Measure Walk 4
+6. Solve -> P5
+7. Move to P5 -> Measure Walk 5
+8. Solve -> P6
+9. Move to P6 -> Measure Walk 6
+10. Solve -> Final Move
+
+So the `walk` loop `visits.walk < 2` is only for the first 3.
+For the subsequent ones, we only need ONE measurement per `solve`.
+This is tricky with the current graph.
+
+Let's redesign the edges for the learning part.
+`low` -> `high` -> `aim` -> `move_ap` -> ... -> `walk`
+Then:
+If we are in the "initial" phase (first 3), we loop `walk` -> `aim`.
+If we are in the "correction" phase, we go `walk` -> `solve` -> `aim`.
+
+Wait, the prompt says: "Before each measurement move the aperture... the start, then the start + 3e-6 m in x, then the start + 3e-6 m in y; after that, the position that zero_setting found."
+And "Loop back to aim three more times so each correction is measured again".
+
+Correct logic:
+`aim` (calculates position) -> `move_ap` -> ... -> `walk` (measures walk)
+Edge from `walk`:
+If `visits.walk < 2`, go to `aim`. (This gives 3 measurements: 0, 1, 2)
+If `visits.walk >= 2`, go to `solve`.
+Edge from `solve`:
+If `visits.solve < 3`, go to `aim`. (This gives 3 more measurements: 3, 4, 5)
+If `visits.solve >= 3`, go to `final_move`.
+
+Wait, `visits.solve` starts at 0.
+1st solve: `visits.solve` = 0. Loop to `aim`.
+2nd solve: `visits.solve` = 1. Loop to `aim`.
+3rd solve: `visits.solve` = 2. Loop to `aim`.
+4th solve: `visits.solve` = 3. Go to `final_move`.
+This gives 3 corrections.
+
+Let's check the `aim` expression again:
+`{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])}`
+`visits.aim` will be 0, 1, 2, 3, 4, 5.
+For `visits.aim` = 0, 1, 2: `solve.x` doesn't exist yet, so it uses the `[0, 3e-6, 0]` etc.
+For `visits.aim` = 3, 4, 5: `solve.x` exists, so it uses it.
+This is perfect.
+
+So the edges should be:
+`walk` -> `aim` if `visits.walk < 2` else `solve`
+`solve` -> `aim` if `visits.solve < 3` else `final_move`
+
+Wait, `visits.walk` will keep increasing.
+1st measurement: `visits.walk` = 0. Loop to `aim`.
+2nd measurement: `visits.walk` = 1. Loop to `aim`.
+3rd measurement: `visits.walk` = 2. Go to `solve`.
+Now `visits.solve` = 0. Loop to `aim`.
+4th measurement: `visits.walk` = 3. Go to `solve`.
+5th measurement: `visits.walk` = 4. Go to `solve`.
+6th measurement: `visits.walk` = 5. Go to `solve`.
+Now `visits.solve` = 3. Go to `final_move`.
+This is exactly what is needed.
+
+One more thing: "Put optics.intensity in the workflow's restore list".
+And "It must put back the C2 lens setting and any other setting it changes, except the aperture position."
+The C2 lens setting is `optics.intensity` (the prompt says "C2 lens axis", "C2 lens hysteresis", "set every measuring intensity").
+Wait, is `optics.intensity` the C2 lens?
+Usually, `optics.intensity` is the intensity. The C2 lens is usually `optics.c2_lens` or similar.
+But the prompt says: "Put optics.intensity in the workflow's restore list, so the C2 setting comes back at the end."
+This implies `optics.intensity` IS the C2 setting in this context.
+
+Let's check the nodes again.
+`set_i`, `set_low`, `set_high`, `reset_i`, `reset_i2` all use `act optics.intensity`.
+So `restore: ["optics.intensity"]` is correct.
+
+Let's verify the `walk` expression again.
+`"walk": {"step": "calculate", "with": {"value": "{[disc_low.x - disc_high.x, disc_low.y - disc_high.y]}"}, "collect": true}`
+This should return a list of two floats.
+
+Let's check the `aim` node's `collect: true`.
+`"aim": {"step": "calculate", "with": {"value": "{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])}"}, "collect": true}`
+This is correct.
+
+Let's check `pos_col` and `walk_col`.
+`"pos_col": {"step": "column", "with": {"rows": "{aim.all}", "name": "value"}}`
+`"walk_col": {"step": "column", "with": {"name": "value", "rows": "{walk.all}"}}`
+These are correct.
+
+Wait, `solve` is `step zero_setting`.
+`"solve": {"step": "zero_setting", "with": {"measured": "{walk_col.value}", "settings": "{pos_col.value}"}}`
+This is correct.
+
+Let's check the `crossover` part.
+`sweep` -> `set_i` -> `img` -> `disc` -> `set_i` (loop 9 times) -> `crossover_pick` -> `crossover`
+`sweep`: `span: 0.16, centre: 0.48, count: 9`
+`set_i`: `intensity: {sweep.values[visits.set_i]}`
+`disc`: `collect: true`
+`crossover_pick`: `kind: lowest, rows: {disc.all}, name: area`
+`crossover`: `value: {sweep.values[crossover_pick.index]}`
+This is correct.
+
+Wait, the `disc` node is `step disc_centre`.
+`"disc": {"step": "disc_centre", "with": {"image": "{img.image}"}, "collect": true}`
+This is correct.
+
+One detail: "C2 lens hysteresis would add an offset, so set every measuring intensity coming from below."
+In the walk measurement:
+`reset_i` -> `set_low` -> `img_low` -> `disc_low`
+`reset_i2` -> `set_high` -> `img_high` -> `disc_high`
+`reset_i` and `reset_i2` set intensity to `low.value - 0.03`.
+`low.value` is `crossover - 0.05`.
+So `reset_i` sets it to `crossover - 0.08`.
+Then `set_low` sets it to `crossover - 0.05`. (Coming from below)
+Then `reset_i2` sets it to `crossover - 0.08`.
+Then `set_high` sets it to `crossover + 0.05`. (Coming from below)
+This is correct.
+
+Let's assemble the final spec.
+
+Nodes:
+- `place`: `read aperture.c2`
+- `sweep`: `step spread {centre: 0.48, span: 0.16, count: 9}`
+- `set_i`: `act optics.intensity {intensity: {sweep.values[visits.set_i]}}`
+- `img`: `act acquire.image {size: 512, exposure_s: 0.1}`
+- `disc`: `step disc_centre {image: {img.image}}` (collect)
+- `crossover_pick`: `step pick {kind: lowest, rows: {disc.all}, name: area}`
+- `crossover`: `step calculate {value: {sweep.values[crossover_pick.index]}}`
+- `low`: `step calculate {value: {crossover.value - 0.05}}`
+- `high`: `step calculate {value: {crossover.value + 0.05}}`
+- `aim`: `step calculate {value: {first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])}}` (collect)
+- `move_ap`: `act aperture.c2 {x_m: {aim.value[0]}, y_m: {aim.value[1]}}`
+- `reset_i`: `act optics.intensity {intensity: {low.value - 0.03}}`
+- `set_low`: `act optics.intensity {intensity: {low.value}}`
+- `img_low`: `act acquire.image {size: 512, exposure_s: 0.1}`
+- `disc_low`: `step disc_centre {image: {img_low.image}}`
+- `reset_i2`: `act optics.intensity {intensity: {low.value - 0.03}}`
+- `set_high`: `act optics.intensity {intensity: {high.value}}`
+- `img_high`: `act acquire.image {size: 512, exposure_s: 0.1}`
+- `disc_high`: `step disc_centre {image: {img_high.image}}`
+- `walk`: `step calculate {value: {[disc_low.x - disc_high.x, disc_low.y - disc_high.y]}}` (collect)
+- `pos_col`: `step column {rows: {aim.all}, name: value}`
+- `walk_col`: `step column {rows: {walk.all}, name: value}`
+- `solve`: `step zero_setting {measured: {walk_col.value}, settings: {pos_col.value}}`
+- `final_move`: `act aperture.c2 {x_m: {solve.x}, y_m: {solve.y}}`
+
+Edges:
+- `START` -> `place`
+- `place` -> `sweep`
+- `sweep` -> `set_i`
+- `set_i` -> `img`
+- `img` -> `disc`
+- `disc` -> `set_i` (when `visits.disc < 9`, max_visits 9)
+- `disc` -> `crossover_pick` (otherwise)
+- `crossover_pick` -> `crossover`
+- `crossover` -> `low`
+- `low` -> `high`
+- `high` -> `aim`
+- `aim` -> `move_ap`
+- `move_ap` -> `reset_i`
+- `reset_i` -> `set_low`
+- `set_low` -> `img_low`
+- `img_low` -> `disc_low`
+- `disc_low` -> `reset_i2`
+- `reset_i2` -> `set_high`
+- `set_high` -> `img_high`
+- `img_high` -> `disc_high`
+- `disc_high` -> `walk`
+- `walk` -> `aim` (when `visits.walk < 2`, max_visits 6)
+- `walk` -> `solve` (otherwise)
+- `solve` -> `aim` (when `visits.solve < 3`, max_visits 6)
+- `solve` -> `final_move` (otherwise)
+- `final_move` -> `END`
+
+Outputs:
+- `move`: `{solve.move}`
+- `aperture_x`: `{solve.x}`
+- `aperture_y`: `{solve.y}`
+
+Restore:
+- `["optics.intensity"]`
+
+Wait, I should check the `walk` expression again.
+`"value": "{[disc_low.x - disc_high.x, disc_low.y - disc_high.y]}"`
+Is this valid?
+In `write_a_workflow`, it says: "Text in curly braces is calculated. The whole value must be the expression: {shot.image}, not image {shot.image}."
+So `{[disc_low.x - disc_high.x, disc_low.y - disc_high.y]}` is a single expression that returns a list. This is correct.
+
+Let's double check the `aim` expression:
+`{first([solve.x, solve.y], [place.x_m + [0, 3e-6, 0][visits.aim], place.y_m + [0, 0, 3e-6][visits.aim]])}`
+`solve.x` and `solve.y` are outputs of `step zero_setting`.
+`place.x_m` and `place.y_m` are outputs of `read aperture.c2`.
+This looks correct.
+
+Wait, `visits.aim` is used to index `[0, 3e-6, 0]`.
+For `visits.aim` = 0, 1, 2, this works.
+For `visits.aim` = 3, 4, 5, it would fail if `first` didn't pick `solve.x`.
+But `solve.x` exists after the first `solve` run.
+So `first([solve.x, solve.y], ...)` will return `solve.x` (and `solve.y` for the second element of the list).
+Wait, `first` takes two arguments.
+`first([solve.x, solve.y], [place.x_m + ..., place.y_m + ...])`
+This returns the first list that exists.
+This is correct.
+
+One more thing: `final_move` uses `solve.x` and `solve.y`.
+`solve` is `step zero_setting`.
+`zero_setting` outputs `x`, `y`, and `move`.
+This is correct.
+
+Let's check the `disc` node loop again.
+`{"from": "disc", "when": "visits.disc < 9", "to": "set_i", "otherwise": "crossover_pick", "max_visits": 9}`
+`visits.disc` starts at 0.
+0, 1, 2, 3, 4, 5, 6, 7, 8 -> loop to `set_i`.
+When `visits.disc` = 9, go to `crossover_pick`.
+This means `disc` runs 10 times?
+No, `visits.disc` is incremented AFTER the node finishes.
+1st run: `visits.disc` becomes 1. `1 < 9` is true. Loop.
+...
+8th run: `visits.disc` becomes 8. `8 < 9` is true. Loop.
+9th run: `visits.disc` becomes 9. `9 < 9` is false. Go to `crossover_pick`.
+So `disc` runs 9 times. This is correct.
+
+Wait, `set_i` uses `sweep.values[visits.set_i]`.
+`visits.set_i` also starts at 0.
+1st run: `visits.set_i` = 0.
+...
+9th run: `visits.set_i` = 8.
+This is correct.
+
+Final check on `walk` loop:
+`{"from": "walk", "when": "visits.walk < 2", "to": "aim", "otherwise": "solve", "max_visits": 6}`
+1st run: `visits.walk` = 1. `1 < 2` true. Loop.
+2nd run: `visits.walk` = 2. `2 < 2` false. Go to `solve`.
+Wait, this only gives 2 measurements.
+I need 3.
+So it should be `visits.walk < 3`?
+No, `visits.walk` is incremented after the node finishes.
+1st run: `visits.walk` becomes 1. `1 < 2` is true. Loop.
+2nd run: `visits.walk` becomes 2. `2 < 2` is false. Go to `solve`.
+So it only runs 2 times.
+To run 3 times, I need `visits.walk < 3`?
+No, if `visits.walk` is 2, it should still loop.
+So `visits.walk < 3`?
+Let's trace:
+1st run: `visits.walk` = 1. `1 < 3` true. Loop.
+2nd run: `visits.walk` = 2. `2 < 3` true. Loop.
+3rd run: `visits.walk` = 3. `3 < 3` false. Go to `solve`.
+Yes, `visits.walk < 3` is correct for 3 measurements.
+
+Wait, let's re-trace the `disc` loop.
+`{"from": "disc", "when": "visits.disc < 9", "to": "set_i", "otherwise": "crossover_pick", "max_visits": 9}`
+1st run: `visits.disc` = 1. `1 < 9` true. Loop.
+...
+8th run: `visits.disc` = 8. `8 < 9` true. Loop.
+9th run: `visits.disc` = 9. `9 < 9` false. Go to `crossover_pick`.
+This gives 9 runs.
+So for `walk`, to get 3 runs, I need `visits.walk < 3`?
+No, if I want 3 runs, the 3rd run should be the one that breaks the loop.
+In the `disc` loop, the 9th run breaks the loop.
+So for `walk`, the 3rd run should break the loop.
+1st run: `visits.walk` = 1. `1 < 2` true. Loop.
+2nd run: `visits.walk` = 2. `2 < 2` false. Go to `solve`.
+This only gives 2 runs.
+So for 3 runs, I need `visits.walk < 3`?
+1st run: `visits.walk` = 1. `1 < 3` true. Loop.
+2nd run: `visits.walk` = 2. `2 < 3` true. Loop.
+3rd run: `visits.walk` = 3. `3 < 3` false. Go to `solve`.
+Yes, `visits.walk < 3` gives 3 runs.
+
+Wait, let's re-read the `disc` loop again.
+`{"from": "disc", "when": "visits.disc < 9", "to": "set_i", "otherwise": "crossover_pick", "max_visits": 9}`
+If `visits.disc` is 0 before the first run, then after the first run it is 1.
+If the condition is `visits.disc < 9`, then it loops for 1, 2, 3, 4, 5, 6, 7, 8.
+That's 8 loops.
+Plus the first run = 9 runs.
+So `visits.walk < 2` gives 2 loops + 1 first run = 3 runs.
+Let's re-trace:
+1st run: `visits.walk` becomes 1. `1 < 2` is true. Loop.
+2nd run: `visits.walk` becomes 2. `2 < 2` is false. Go to `solve`.
+Wait, that's only 2 runs.
+1st run -> loop -> 2nd run -> solve.
+That's 2 runs.
+So for 3 runs, I need `visits.walk < 3`?
+1st run -> loop -> 2nd run -> loop -> 3rd run -> solve.
+Yes, `visits.walk < 3` is correct for 3 runs.
+
+Wait, let's re-trace the `disc` loop again.
+`visits.disc < 9`
+1st run: `visits.disc` = 1. `1 < 9` true. Loop.
+2nd run: `visits.disc` = 2. `2 < 9` true. Loop.
+3rd run: `visits.disc` = 3. `3 < 9` true. Loop.
+4th run: `visits.disc` = 4. `4 < 9` true. Loop.
+5th run: `visits.disc` = 5. `5 < 9` true. Loop.
+6th run: `visits.disc` = 6. `6 < 9` true. Loop.
+7th run: `visits.disc` = 7. `7 < 9` true. Loop.
+8th run: `visits.disc` = 8. `8 < 9` true. Loop.
+9th run: `visits.disc` = 9. `9 < 9` false. Go to `crossover_pick`.
+This is 9 runs.
+So for 3 runs, I need `visits.walk < 3`?
+1st run: `visits.walk` = 1. `1 < 3` true. Loop.
+2nd run: `visits.walk` = 2. `2 < 3` true. Loop.
+3rd run: `visits.walk` = 3. `3 < 3` false. Go to `solve`.
+Yes, `visits.walk < 3` is correct.
+
+Wait, in `v4`, the `disc` loop was `visits.disc < 9`. And it was intended to be 9 runs.
+And the `walk` loop was `visits.walk < 2`.
+If `visits.walk < 2` gives 2 runs, then `v4` was wrong there too.
+Let's use `visits.walk < 3` for 3 runs.
+
+And for `solve` loop:
+"Loop back to aim three more times".
+1st solve: `visits.solve` = 1. `1 < 3` true. Loop.
+2nd solve: `visits.solve` = 2. `2 < 3` true. Loop.
+3rd solve: `visits.solve` = 3. `3 < 3` false. Go to `final_move`.
+This gives 3 corrections.
+So `visits.solve < 3` is correct.
+
+Let's double check the `max_visits`.
+`disc` loop: `max_visits: 9`.
+If it loops 8 times, the target node `set_i` runs 9 times.
+`max_visits` is the most times the target node may run.
+So `max_visits: 9` is correct for `set_i`.
+
+`walk` loop: `max_visits: 6`.
+Target node is `aim`.
+`aim` runs 3 times (initial) + 3 times (corrections) = 6.
+So `max_visits: 6` is correct.
+
+`solve` loop: `max_visits: 6`.
+Target node is `aim`.
+`max_visits: 6` is correct.
+
+One last thing: `final_move` is `act aperture.c2`.
+The prompt says: "move the aperture to the last zero_setting x and y".
+`solve.x` and `solve.y` are the last values.
+This is correct.
+
+Let's write the `draft_workflow` call.
+[3] draft_workflow {"action": "create", "name": "factory_center_c2_aperture_v5", "spec": {"outputs": {"move": "{solve.move}", "aperture_y": "{solve.y}", "aperture_x": "{solve.x}"}, "edges": [["start", "place"], ["place", "sweep"], ["sweep", "set_i"], ["set_i", "img"], ["img", "disc"], {"to": "set_i", "when": "visits.d
+    -> {"ok":false,"problems":["node walk_col is never reached from start; add an edge to it, or remove it with a patch that has \"walk_col\": null in nodes","node pos_col is never reached from start; add an edge to it, or remove it with a patch that has \"pos_col\": null in nodes","node solve: walk_col ma
+[4] <thought>Ah, I forgot to add edges to `pos_col` and `walk_col`.
+They are `step column` nodes. They should be placed before `solve`.
+The current flow is `walk` -> `solve`.
+I should change it to `walk` -> `pos_col` -> `walk_col` -> `solve`.
+
+Wait, `pos_col` and `walk_col` are just processing the `all` lists.
+So:
+`walk` -> `pos_col`
+`pos_col` -> `walk_col`
+`walk_col` -> `solve`
+
+Let's update the edges.
+`walk` -> `pos_col` (when `visits.walk >= 3`)
+`pos_col` -> `walk_col`
+`walk_col` -> `solve`
+`solve` -> `aim` (when `visits.solve < 3`)
+`solve` -> `final_move` (otherwise)
+
+Wait, if I do `walk` -> `pos_col`, then `pos_col` and `walk_col` will run every time `solve` runs.
+This is correct.
+
+Let's re-trace:
+`walk` (3rd run) -> `pos_col` -> `walk_col` -> `solve` (1st run) -> `aim` (4th run) -> ... -> `walk` (4th run) -> `pos_col` -> `walk_col` -> `solve` (2nd run) -> ...
+This works.
+
+Also, the `solve` node warnings: `walk_col may not have run yet`.
+Since `walk_col` is now in the path, it will have run.
+
+Let's update the spec.</thought>
+[4] draft_workflow {"spec": {"nodes": {"img_high": {"with": {"exposure_s": 0.1, "size": 512}, "act": "acquire.image"}, "set_high": {"act": "optics.intensity", "with": {"intensity": "{high.value}"}}, "disc": {"with": {"image": "{img.image}"}, "step": "disc_centre", "collect": true}, "sweep": {"step": "spread", "with": 
+    -> {"ok":true,"name":"factory_center_c2_aperture_v5","version":1,"hash":"70412b481a56c5b306603dcdf62134fc1914600069727aa9d4e1faf4d7f8fef7","mermaid":"---\nconfig:\n  flowchart:\n    curve: linear\n---\ngraph TD;\n\t__start__([<p>__start__</p>]):::first\n\timg_high(img_high)\n\tset_high(set_high)\n\tdis
+[5] the model refused: the model gemma-4-31b-it refused: 503 [{
+  "error": {
+    "code": 503,
+    "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "status": "UNAVAILABLE"
+  }
+}
+]
+[6] <thought>The user says my last tool call was not valid JSON. I need to create the workflow `factory_center_c2_aperture_v5` in smaller chunks using `draft_workflow` with `action: create` and then `action: patch`.
+
+First, I'll create the workflow with the basic structure, inputs, and the first few nodes (up to `crossover`).</thought>
+[6] draft_workflow {"spec": {"description": "Centres the C2 condenser aperture so that the beam stays in the same place when spread and converged.", "inputs": {}, "restore": ["optics.intensity"], "nodes": {"crossover_pick": {"with": {"kind": "lowest", "rows": "{disc.all}", "name": "area"}, "step": "pick"}, "sweep": {"
+    -> {"ok":false,"problems":["there is already a workflow named factory_center_c2_aperture_v5"],"next":"use action patch to change it, or choose another name"}
+[7] <thought>It seems the previous call actually succeeded despite the user's message, or it was partially processed. The tool response says "there is already a workflow named factory_center_c2_aperture_v5".
+Wait, if the user said it wasn't valid JSON, maybe the system didn't record it, but the tool response says it exists.
+Actually, looking at the history, the previous `draft_workflow` call returned `{"ok":true, ...}`. So it WAS valid and it WAS saved.
+The user might be mistaken or referring to something else.
+However, to be safe and follow the user's request to "Write it again with less in one call", I will use `patch` to ensure the rest of the nodes and edges are correct, as I might have missed something or the user wants a cleaner process.
+Wait, if it's already created, I can just patch it to the final state.
+But the user wants me to "create the workflow with its first few nodes and edges, then add the rest".
+Since it already exists, I'll just patch the remaining nodes and edges.
+
+Let's check what's currently in `factory_center_c2_aperture_v5`.</thought>
+[7] view_workflow {"name": "factory_center_c2_aperture_v5"}
+    -> {"ok":true,"name":"factory_center_c2_aperture_v5","version":1,"hash":"70412b481a56c5b306603dcdf62134fc1914600069727aa9d4e1faf4d7f8fef7","description":"Centres the C2 condenser aperture so that the beam stays in the same place when spread and converged.","proven":"no: a draft, not yet passed cleanly 
+[8] the model refused: the model gemma-4-31b-it refused: 429 [{
+  "error": {
+    "code": 429,
+    "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https
+[9] the model refused: the model gemma-4-31b-it refused: 429 [{
+  "error": {
+    "code": 429,
+    "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https
+center_c2_aperture: holdout_passed after 5 candidates

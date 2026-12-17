@@ -1,0 +1,77 @@
+{
+ "name": "read_settings",
+ "description": "Read the microscope's settings once, without changing anything: defocus, magnification, C2 intensity, beam tilt, C2 aperture, stage and blanker. Use it to check a new connection.",
+ "inputs": {},
+ "nodes": {
+  "focus": {
+   "read": "optics.focus"
+  },
+  "magnification": {
+   "read": "optics.magnification"
+  },
+  "intensity": {
+   "read": "optics.intensity"
+  },
+  "tilt": {
+   "read": "optics.beam_tilt"
+  },
+  "aperture": {
+   "read": "aperture.c2"
+  },
+  "stage": {
+   "read": "stage.move"
+  },
+  "blank": {
+   "read": "beam.blank"
+  }
+ },
+ "edges": [
+  [
+   "start",
+   "focus"
+  ],
+  [
+   "focus",
+   "magnification"
+  ],
+  [
+   "magnification",
+   "intensity"
+  ],
+  [
+   "intensity",
+   "tilt"
+  ],
+  [
+   "tilt",
+   "aperture"
+  ],
+  [
+   "aperture",
+   "stage"
+  ],
+  [
+   "stage",
+   "blank"
+  ],
+  [
+   "blank",
+   "end"
+  ]
+ ],
+ "outputs": {
+  "defocus_m": "{focus.defocus_m}",
+  "magnification": "{magnification.magnification}",
+  "intensity": "{intensity.intensity}",
+  "beam_tilt_x_rad": "{tilt.x_rad}",
+  "beam_tilt_y_rad": "{tilt.y_rad}",
+  "aperture_x_m": "{aperture.x_m}",
+  "aperture_y_m": "{aperture.y_m}",
+  "stage_x_m": "{stage.x_m}",
+  "stage_y_m": "{stage.y_m}",
+  "stage_z_m": "{stage.z_m}",
+  "stage_a_rad": "{stage.a_rad}",
+  "blanked": "{blank.blanked}"
+ },
+ "max_seconds": 60
+}
